@@ -375,7 +375,7 @@ void RenderEngine::DrawFlyoutContent(
 
             wchar_t downTot[32]{};
             FormatBytesShort(snap.netSessionDownBytes, downTot, _countof(downTot));
-            _snwprintf_s(buf, _countof(buf), _TRUNCATE, L"累计 ↓%ls", downTot);
+            _snwprintf_s(buf, _countof(buf), _TRUNCATE, L"已下载 %ls", downTot);
             brAux->SetColor(pal.muted);
             DrawTextFormatted(rt, buf, m_fmtFlyTiny, D2D1::RectF(83.0f, 269.5f, 198.0f, 284.0f), brAux, true);
 
