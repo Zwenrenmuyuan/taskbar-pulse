@@ -57,6 +57,8 @@ public:
 
     const std::vector<TaskbarInfo>& Taskbars() const { return m_taskbars; }
     std::vector<TaskbarInfo> ResolveTargetTaskbars(const AppConfig& cfg) const;
+    std::optional<TaskbarTone> ReadTone(HWND taskbar, const TaskbarPlacement& placement);
+    void InvalidateTones(bool reset) { m_layout.InvalidateTones(reset); }
 
     TaskbarPlacement ComputePlacementForTaskbar(
         const TaskbarInfo& tb,

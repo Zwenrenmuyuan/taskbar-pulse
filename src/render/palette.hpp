@@ -12,6 +12,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cwchar>
+#include "render/animator.hpp"
+#include "taskbar/taskbar_theme.hpp"
 
 template <typename T>
 inline void SafeRelease(T*& p) {
@@ -78,7 +80,7 @@ struct Palette {
     D2D1_COLOR_F badgeHotFg{};
 };
 
-inline Palette MakePalette(bool light, bool minimal = false) {
+inline Palette MakePalette(bool light) {
     Palette p;
     p.light = light;
     if (light) {
@@ -91,7 +93,7 @@ inline Palette MakePalette(bool light, bool minimal = false) {
         p.trackBg = Rgba(20, 20, 24, 0.085f);
 
         p.labelStrong = Rgba(20, 20, 23, 1.0f);
-        p.label = minimal ? Rgba(60, 64, 74, 0.72f) : Rgba(92, 94, 102, 1.0f);
+        p.label = Rgba(92, 94, 102, 1.0f);
         p.muted = Rgba(136, 139, 150, 1.0f);
 
         p.ok = Rgba(16, 185, 129, 1.0f);
@@ -135,7 +137,7 @@ inline Palette MakePalette(bool light, bool minimal = false) {
         p.trackBg = Rgba(255, 255, 255, 0.098f);
 
         p.labelStrong = Rgba(244, 244, 246, 1.0f);
-        p.label = minimal ? Rgba(196, 200, 210, 0.66f) : Rgba(155, 157, 166, 1.0f);
+        p.label = Rgba(155, 157, 166, 1.0f);
         p.muted = Rgba(110, 113, 124, 1.0f);
 
         p.ok = Rgba(52, 211, 153, 1.0f);
@@ -173,29 +175,41 @@ inline Palette MakePalette(bool light, bool minimal = false) {
     return p;
 }
 
-// Neutral-first load color for primary numeric readouts: calm ink at normal load, semantic color on warn/hot.
-inline D2D1_COLOR_F PickLoadColor(double pct, const Palette& p, bool memStyle = false) {
-    double hotThresh = memStyle ? 90.0 : 88.0;
-    double warnThresh = memStyle ? 78.0 : 70.0;
-    if (pct >= hotThresh) return p.hot;
-    if (pct >= warnThresh) return p.warn;
-    return p.labelStrong;
+inline Palette MakeWidgetPalette(TaskbarTone tone) {
+    Palette p = MakePalette(tone.light);
+    // Taskbar labels are smaller than panel text and sit over a translucent
+    // background. Keep secondary ink opaque, including low-temperature values.
+    if (tone.light) {
+        p.label = Rgba(61, 65, 76);
+        p.muted = Rgba(78, 83, 95);
+        p.warn = Rgba(143, 75, 5);
+        p.hot = Rgba(181, 29, 34);
+        if (tone.reinforce) {
+            p.capsuleBg = Rgba(248, 249, 252, 0.91f);
+            p.capsuleBgHover = Rgba(255, 255, 255, 0.97f);
+            p.capsuleBgPressed = Rgba(236, 239, 244, 0.95f);
+        }
+    } else {
+        p.label = Rgba(207, 211, 222);
+        p.muted = Rgba(190, 196, 208);
+        p.hot = Rgba(255, 139, 139);
+        if (tone.reinforce) {
+            p.capsuleBg = Rgba(26, 28, 34, 0.92f);
+            p.capsuleBgHover = Rgba(41, 43, 50, 0.95f);
+            p.capsuleBgPressed = Rgba(19, 21, 26, 0.96f);
+        }
+    }
+    return p;
 }
 
-// Signal color for bars, histograms, and segmented meters.
-inline D2D1_COLOR_F PickSignalColor(double pct, const D2D1_COLOR_F& normalSignal, const Palette& p, bool memStyle = false) {
-    double hotThresh = memStyle ? 90.0 : 88.0;
-    double warnThresh = memStyle ? 78.0 : 70.0;
-    if (pct >= hotThresh) return p.hot;
-    if (pct >= warnThresh) return p.warn;
-    return normalSignal;
-}
-
-// Neutral-first temperature color for text readouts (subtle secondary ink when cool, amber/red when warm/hot).
-inline D2D1_COLOR_F PickTempColor(double tempC, const Palette& p) {
-    if (tempC >= 80.0) return p.hot;
-    if (tempC >= 66.0) return p.warn;
-    return p.label;
+inline D2D1_COLOR_F AlertColor(AlertMix mix, D2D1_COLOR_F normal, const Palette& pal) {
+    if (mix.warn == 0 && mix.hot == 0) return normal;
+    auto blend = [&](float base, float warn, float hot) {
+        return base + mix.warn * (warn - base) + mix.hot * (hot - base);
+    };
+    return D2D1::ColorF(blend(normal.r, pal.warn.r, pal.hot.r),
+                        blend(normal.g, pal.warn.g, pal.hot.g),
+                        blend(normal.b, pal.warn.b, pal.hot.b));
 }
 
 inline void PickTempBadgeColors(double tempC, const Palette& p, D2D1_COLOR_F& outBg, D2D1_COLOR_F& outFg) {

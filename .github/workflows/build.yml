@@ -88,6 +88,11 @@ jobs:
           .\build\animator_test.exe
           if ($LASTEXITCODE -ne 0) { throw "animator_test failed" }
 
+          clang++ -std=c++20 -O2 -Wall -Wextra -Isrc tests/taskbar_theme_test.cpp -o build/taskbar_theme_test.exe
+          if ($LASTEXITCODE -ne 0) { throw "taskbar_theme_test build failed" }
+          .\build\taskbar_theme_test.exe
+          if ($LASTEXITCODE -ne 0) { throw "taskbar_theme_test failed" }
+
           clang++ -std=c++20 -O2 -Wall -Wextra -Isrc tests/placement_test.cpp -o build/placement_test.exe
           if ($LASTEXITCODE -ne 0) { throw "placement_test build failed" }
           .\build\placement_test.exe

@@ -3,7 +3,6 @@
 #include "app/widget_window.hpp"
 #include "app/flyout_window.hpp"
 #include "app/menu_window.hpp"
-#include "render/palette.hpp"
 #include "resource.h"
 #include <dwmapi.h>
 #include <shellapi.h>
@@ -286,10 +285,6 @@ void StepAnimations(AppState* app) {
     bool barsMoving = false, metersMoving = false, chartsMoving = false;
     bool colorsMoving = false, temperatureMoving = false;
 
-    const bool light = ResolveEffectiveLightTheme(app->cfg);
-    const bool minimal = (app->cfg.style == VisualStyle::Minimal);
-    const Palette pal = MakePalette(light, minimal);
-
     const double targetCpu = app->snap.cpuPercent;
     const double targetGpu = app->snap.gpu.hasUsage ? app->snap.gpu.percent : 0.0;
     const double targetIgpu = app->snap.igpu.hasUsage ? app->snap.igpu.percent : 0.0;
@@ -302,7 +297,8 @@ void StepAnimations(AppState* app) {
     }
     const double targetNetMax = ComputeFlyoutNetMax(app->history);
 
-    if (!app->anim.initialized) {
+    const bool first = !app->anim.initialized;
+    if (first) {
         app->anim.cpuPct = targetCpu;
         app->anim.gpuPct = targetGpu;
         app->anim.igpuPct = targetIgpu;
@@ -345,44 +341,17 @@ void StepAnimations(AppState* app) {
         chartsMoving |= anim::Damp(app->anim.historySlide, 0.0f, 18.0f, dt, 0.004f);
     }
 
-    const D2D1_COLOR_F targetCpuCol = PickLoadColor(app->snap.cpuPercent, pal);
-    const D2D1_COLOR_F targetGpuCol = PickLoadColor(app->snap.gpu.percent, pal);
-    const D2D1_COLOR_F targetVramCol = app->snap.gpu.hasVram ? PickLoadColor(app->snap.gpu.vramPercent, pal, true) : pal.label;
-    const D2D1_COLOR_F targetRamCol = PickLoadColor(app->snap.ramPercent, pal, true);
-    const D2D1_COLOR_F targetCpuTempCol = app->snap.hasCpuTemp ? PickTempColor(app->snap.cpuTempC, pal) : pal.label;
-    const D2D1_COLOR_F targetGpuTempCol = app->snap.gpu.hasTemp ? PickTempColor(app->snap.gpu.tempC, pal) : pal.label;
-    const D2D1_COLOR_F targetCpuSigCol = PickSignalColor(app->snap.cpuPercent, pal.accentCpu, pal);
-    const D2D1_COLOR_F targetGpuSigCol = PickSignalColor(app->snap.gpu.percent, pal.accentGpu, pal);
-    const D2D1_COLOR_F targetVramSigCol = app->snap.gpu.hasVram ? PickSignalColor(app->snap.gpu.vramPercent, pal.accentVram, pal, true) : pal.muted;
-    const D2D1_COLOR_F targetRamSigCol = PickSignalColor(app->snap.ramPercent, pal.accentRam, pal, true);
-
-    if (!app->anim.colorsInitialized ||
-        app->anim.lastLightTheme != light ||
-        app->anim.lastMinimalStyle != minimal) {
-        app->anim.cpuCol = targetCpuCol;
-        app->anim.gpuCol = targetGpuCol;
-        app->anim.vramCol = targetVramCol;
-        app->anim.ramCol = targetRamCol;
-        app->anim.cpuTempCol = targetCpuTempCol;
-        app->anim.gpuTempCol = targetGpuTempCol;
-        app->anim.cpuSignalCol = targetCpuSigCol;
-        app->anim.gpuSignalCol = targetGpuSigCol;
-        app->anim.vramSignalCol = targetVramSigCol;
-        app->anim.ramSignalCol = targetRamSigCol;
-        app->anim.lastLightTheme = light;
-        app->anim.lastMinimalStyle = minimal;
-        app->anim.colorsInitialized = true;
+    auto& alerts = app->anim.alerts;
+    const auto target = MetricAlerts::From(app->snap);
+    if (first) {
+        alerts = target;
     } else {
-        colorsMoving |= anim::DampColor(app->anim.cpuCol, targetCpuCol, 18.0f, dt);
-        colorsMoving |= anim::DampColor(app->anim.gpuCol, targetGpuCol, 18.0f, dt);
-        colorsMoving |= anim::DampColor(app->anim.vramCol, targetVramCol, 18.0f, dt);
-        colorsMoving |= anim::DampColor(app->anim.ramCol, targetRamCol, 18.0f, dt);
-        temperatureMoving |= anim::DampColor(app->anim.cpuTempCol, targetCpuTempCol, 18.0f, dt);
-        temperatureMoving |= anim::DampColor(app->anim.gpuTempCol, targetGpuTempCol, 18.0f, dt);
-        colorsMoving |= anim::DampColor(app->anim.cpuSignalCol, targetCpuSigCol, 18.0f, dt);
-        colorsMoving |= anim::DampColor(app->anim.gpuSignalCol, targetGpuSigCol, 18.0f, dt);
-        colorsMoving |= anim::DampColor(app->anim.vramSignalCol, targetVramSigCol, 18.0f, dt);
-        colorsMoving |= anim::DampColor(app->anim.ramSignalCol, targetRamSigCol, 18.0f, dt);
+        colorsMoving |= alerts.cpu.Step(target.cpu, dt);
+        colorsMoving |= alerts.gpu.Step(target.gpu, dt);
+        colorsMoving |= alerts.vram.Step(target.vram, dt);
+        colorsMoving |= alerts.ram.Step(target.ram, dt);
+        temperatureMoving |= alerts.cpuTemp.Step(target.cpuTemp, dt);
+        temperatureMoving |= alerts.gpuTemp.Step(target.gpuTemp, dt);
     }
     anyMoving |= barsMoving || (overview && (metersMoving || chartsMoving)) || colorsMoving || temperatureMoving;
 
@@ -526,16 +495,21 @@ LRESULT CALLBACK HostWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             return 0;
 
         case WM_SETTINGCHANGE:
+        case WM_THEMECHANGED:
+        case WM_SYSCOLORCHANGE:
+        case WM_DWMCOLORIZATIONCOLORCHANGED:
         case WM_DISPLAYCHANGE:
-        case WM_DPICHANGED:
-            if (msg == WM_SETTINGCHANGE) {
-                InvalidateSystemThemeCache();
-                SyncAnimatedMetricTargetsImmediate(app);
-            }
+        case WM_DPICHANGED: {
+            const bool oldLight = IsSystemLightTheme();
+            InvalidateSystemThemeCache();
+            app->host.InvalidateTones(oldLight != IsSystemLightTheme() || msg == WM_DISPLAYCHANGE);
             if (msg == WM_DISPLAYCHANGE) app->host.RefreshHandles(true);
             SyncWidgetPlacement(app, true);
             if (app->flyoutVisible) RenderAndPositionFlyout(app);
+            if (app->menuVisible) RenderMainMenu(app);
+            if (app->submenuVisible) RenderSubmenu(app);
             return 0;
+        }
 
         case kMsgTray: {
             UINT ev = LOWORD(lParam);
@@ -617,26 +591,6 @@ void KickInteractiveAnimation(AppState* app, HWND focusHwnd) {
         }
     }
     RequestAnimationFrame(app);
-}
-
-void SyncAnimatedMetricTargetsImmediate(AppState* app) {
-    if (!app) return;
-    const bool light = ResolveEffectiveLightTheme(app->cfg);
-    const bool minimal = (app->cfg.style == VisualStyle::Minimal);
-    const Palette pal = MakePalette(light, minimal);
-    app->anim.cpuCol = PickLoadColor(app->snap.cpuPercent, pal);
-    app->anim.gpuCol = PickLoadColor(app->snap.gpu.percent, pal);
-    app->anim.vramCol = app->snap.gpu.hasVram ? PickLoadColor(app->snap.gpu.vramPercent, pal, true) : pal.label;
-    app->anim.ramCol = PickLoadColor(app->snap.ramPercent, pal, true);
-    app->anim.cpuTempCol = app->snap.hasCpuTemp ? PickTempColor(app->snap.cpuTempC, pal) : pal.label;
-    app->anim.gpuTempCol = app->snap.gpu.hasTemp ? PickTempColor(app->snap.gpu.tempC, pal) : pal.label;
-    app->anim.cpuSignalCol = PickSignalColor(app->snap.cpuPercent, pal.accentCpu, pal);
-    app->anim.gpuSignalCol = PickSignalColor(app->snap.gpu.percent, pal.accentGpu, pal);
-    app->anim.vramSignalCol = app->snap.gpu.hasVram ? PickSignalColor(app->snap.gpu.vramPercent, pal.accentVram, pal, true) : pal.muted;
-    app->anim.ramSignalCol = PickSignalColor(app->snap.ramPercent, pal.accentRam, pal, true);
-    app->anim.lastLightTheme = light;
-    app->anim.lastMinimalStyle = minimal;
-    app->anim.colorsInitialized = true;
 }
 
 void ApplyRefreshTimer(AppState* app) {
@@ -764,7 +718,6 @@ void ExecuteMenuCommand(AppState* app, UINT cmd) {
     }
 
     if (changed) {
-        SyncAnimatedMetricTargetsImmediate(app);
         SyncWidgetPlacement(app, true);
         if (app->flyoutVisible) {
             RenderAndPositionFlyout(app);

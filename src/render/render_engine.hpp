@@ -20,6 +20,7 @@
 #include "collectors/gold_price.hpp"
 #include "collectors/sensors.hpp"
 #include "render/animator.hpp"
+#include "taskbar/taskbar_theme.hpp"
 #include <array>
 #include <vector>
 
@@ -90,6 +91,7 @@ public:
         const AnimatedMetrics& anim,
         float hoverProgress,
         float pressProgress,
+        TaskbarTone theme,
         bool barsOnly = false);
 
     bool RenderFlyoutToWindow(
@@ -189,7 +191,8 @@ private:
         const GoldQuote& gold,
         const AnimatedMetrics& anim,
         float hoverProgress,
-        float pressProgress);
+        float pressProgress,
+        TaskbarTone theme);
 
     void DrawFlyoutContent(
         ID2D1RenderTarget* rt,

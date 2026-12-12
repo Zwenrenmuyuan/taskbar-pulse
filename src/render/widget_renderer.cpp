@@ -25,11 +25,13 @@ void RenderEngine::DrawWidgetContent(
     const GoldQuote& gold,
     const AnimatedMetrics& anim,
     float hoverProgress,
-    float pressProgress) {
+    float pressProgress,
+    TaskbarTone theme) {
     (void)history;
-    const bool light = ResolveEffectiveLightTheme(cfg);
+    const bool light = theme.light;
     const bool capsule = (cfg.style == VisualStyle::Capsule);
-    const Palette pal = MakePalette(light, !capsule);
+    const Palette pal = MakeWidgetPalette(theme);
+    const auto alerts = anim.initialized ? anim.alerts : MetricAlerts::From(snap);
     const bool showBars = cfg.showMiniBars;
     const float pad = capsule ? 4.0f : 0.0f;
 
@@ -39,9 +41,6 @@ void RenderEngine::DrawWidgetContent(
 
     const float hoverT = std::clamp(hoverProgress, 0.0f, 1.0f);
     const float pressT = std::clamp(pressProgress, 0.0f, 1.0f);
-    const bool useAnimColors = anim.colorsInitialized &&
-        anim.lastLightTheme == light &&
-        anim.lastMinimalStyle == !capsule;
 
     if (capsule) {
         D2D1_COLOR_F bgCol = anim::LerpColor(pal.capsuleBg, pal.capsuleBgHover, hoverT);
@@ -60,6 +59,13 @@ void RenderEngine::DrawWidgetContent(
         brMain->SetColor(pal.capsuleHighlight);
         rt->DrawLine(D2D1::Point2F(10.0f, 1.5f), D2D1::Point2F(dim.widthDip - 10.0f, 1.5f), brMain, 1.0f);
     } else {
+        const auto rr = D2D1::RoundedRect(
+            D2D1::RectF(0.5f, 1.0f, dim.widthDip - 0.5f, dim.heightDip - 1.0f), 7.5f, 7.5f);
+        if (theme.reinforce) {
+            // Only accent/mixed backgrounds need a translucent backing in frameless mode.
+            brMain->SetColor(light ? Rgba(255, 255, 255, 0.65f) : Rgba(9, 11, 16, 0.68f));
+            rt->FillRoundedRectangle(rr, brMain);
+        }
         float pillT = std::max(hoverT, pressT);
         if (pillT > 0.005f) {
             // Smooth Fluent hover/press wash during pointer interaction
@@ -71,7 +77,6 @@ void RenderEngine::DrawWidgetContent(
             D2D1_COLOR_F bc = light ? Rgba(20, 20, 24, 0.068f) : Rgba(255, 255, 255, 0.09f);
             bc.a *= pillT;
 
-            D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(D2D1::RectF(0.5f, 1.0f, dim.widthDip - 0.5f, dim.heightDip - 1.0f), 7.5f, 7.5f);
             brMain->SetColor(hc);
             rt->FillRoundedRectangle(&rr, brMain);
             brMain->SetColor(bc);
@@ -119,8 +124,8 @@ void RenderEngine::DrawWidgetContent(
     // ---- Col 1: CPU (Micro chip icon in Teal + neutral bold readout + 10-seg B1 ticks) ----
     {
         const auto& c = cols[0];
-        D2D1_COLOR_F cpuCol = useAnimColors ? anim.cpuCol : PickLoadColor(snap.cpuPercent, pal);
-        D2D1_COLOR_F cpuSigCol = useAnimColors ? anim.cpuSignalCol : PickSignalColor(snap.cpuPercent, pal.accentCpu, pal);
+        D2D1_COLOR_F cpuCol = AlertColor(alerts.cpu, pal.labelStrong, pal);
+        D2D1_COLOR_F cpuSigCol = AlertColor(alerts.cpu, pal.accentCpu, pal);
 
         bool hasRow2 = (cfg.row2Col1 != Row2Col1Mode::Hide);
         float r1y = hasRow2 ? yRow1 : (showBars ? 10.0f : yCenter);
@@ -150,14 +155,14 @@ void RenderEngine::DrawWidgetContent(
                 wcscpy_s(valBuf, L"--");
             }
             D2D1_COLOR_F tempCol = snap.hasCpuTemp
-                ? (useAnimColors ? anim.cpuTempCol : PickTempColor(snap.cpuTempC, pal))
+                ? AlertColor(alerts.cpuTemp, pal.label, pal)
                 : pal.label;
             brMain->SetColor(tempCol);
             DrawTextFormatted(rt, valBuf, fmtSubVal, D2D1::RectF(c.x + 24.0f, yRow2, c.x + c.w, yRow2 + rowH), brMain, true);
         } else if (cfg.row2Col1 == Row2Col1Mode::MemPct) {
             DrawTextFormatted(rt, L"占存", fmtLabel, D2D1::RectF(c.x, yRow2, c.x + 28.0f, yRow2 + rowH), brAux, false);
             _snwprintf_s(valBuf, _countof(valBuf), _TRUNCATE, L"%.1f%%", snap.ramPercent);
-            brMain->SetColor(useAnimColors ? anim.ramCol : PickLoadColor(snap.ramPercent, pal, true));
+            brMain->SetColor(AlertColor(alerts.ram, pal.labelStrong, pal));
             DrawTextFormatted(rt, valBuf, fmtSubVal, D2D1::RectF(c.x + 24.0f, yRow2, c.x + c.w, yRow2 + rowH), brMain, true);
         }
 
@@ -169,8 +174,8 @@ void RenderEngine::DrawWidgetContent(
     // ---- Col 2: GPU (Micro GPU icon in Cobalt + neutral bold readout + 9-seg B1 ticks) ----
     {
         const auto& c = cols[1];
-        D2D1_COLOR_F gpuCol = useAnimColors ? anim.gpuCol : PickLoadColor(snap.gpu.percent, pal);
-        D2D1_COLOR_F gpuSigCol = useAnimColors ? anim.gpuSignalCol : PickSignalColor(snap.gpu.percent, pal.accentGpu, pal);
+        D2D1_COLOR_F gpuCol = AlertColor(alerts.gpu, pal.labelStrong, pal);
+        D2D1_COLOR_F gpuSigCol = AlertColor(alerts.gpu, pal.accentGpu, pal);
 
         const auto mode = cfg.EffectiveGpuRow(snap.HasDualGpu());
         const bool hasTemp = mode == GpuRowMode::Temperature && snap.gpu.hasTemp;
@@ -186,10 +191,10 @@ void RenderEngine::DrawWidgetContent(
                 DrawTextFormatted(rt, valBuf, fmtValue, D2D1::RectF(c.x + 23, y, c.x + c.w, y + rowH), brMain, true);
             };
             drawCard(yRow1, L"独显", snap.gpu, gpuCol);
-            drawCard(yRow2, L"核显", snap.igpu, PickLoadColor(snap.igpu.percent, pal));
+            drawCard(yRow2, L"核显", snap.igpu, AlertColor(AlertMix::Load(snap.igpu.percent), pal.labelStrong, pal));
             if (showBars) {
                 const float half = (c.w - 5.0f) / 2;
-                const auto color = PickSignalColor(snap.igpu.percent, pal.accentCpu, pal);
+                const auto color = AlertColor(AlertMix::Load(snap.igpu.percent), pal.accentCpu, pal);
                 const double pct = snap.igpu.hasUsage && std::nearbyint(snap.igpu.percent) > 0
                     ? (anim.initialized ? anim.igpuPct : snap.igpu.percent) : 0;
                 DrawSegmentedMeter(rt, c.x, yBar, half, barH, dispGpuPct, anim::kSplitGpuSegments, pal.trackBg, gpuSigCol, brMain, 1.5f);
@@ -211,7 +216,7 @@ void RenderEngine::DrawWidgetContent(
                 brAux->SetColor(pal.muted);
                 DrawTextFormatted(rt, L"GPU", fmtLabel, D2D1::RectF(c.x, yRow2, c.x + 28.0f, yRow2 + rowH), brAux, false);
                 _snwprintf_s(valBuf, _countof(valBuf), _TRUNCATE, L"%.0f°C", snap.gpu.tempC);
-                brMain->SetColor(useAnimColors ? anim.gpuTempCol : PickTempColor(snap.gpu.tempC, pal));
+                brMain->SetColor(AlertColor(alerts.gpuTemp, pal.label, pal));
                 DrawTextFormatted(rt, valBuf, fmtSubVal, D2D1::RectF(c.x + 24.0f, yRow2, c.x + c.w, yRow2 + rowH), brMain, true);
             }
 
@@ -226,13 +231,13 @@ void RenderEngine::DrawWidgetContent(
     {
         const auto& c = cols[2];
         D2D1_COLOR_F vramCol = snap.gpu.hasVram
-            ? (useAnimColors ? anim.vramCol : PickLoadColor(snap.gpu.vramPercent, pal, true))
+            ? AlertColor(alerts.vram, pal.labelStrong, pal)
             : pal.label;
-        D2D1_COLOR_F ramCol = useAnimColors ? anim.ramCol : PickLoadColor(snap.ramPercent, pal, true);
+        D2D1_COLOR_F ramCol = AlertColor(alerts.ram, pal.labelStrong, pal);
         D2D1_COLOR_F vramSigCol = snap.gpu.hasVram
-            ? (useAnimColors ? anim.vramSignalCol : PickSignalColor(snap.gpu.vramPercent, pal.accentVram, pal, true))
+            ? AlertColor(alerts.vram, pal.accentVram, pal)
             : pal.muted;
-        D2D1_COLOR_F ramSigCol = useAnimColors ? anim.ramSignalCol : PickSignalColor(snap.ramPercent, pal.accentRam, pal, true);
+        D2D1_COLOR_F ramSigCol = AlertColor(alerts.ram, pal.accentRam, pal);
 
         auto drawDualMemRow = [&](float rowY, const wchar_t* label, bool hasVal, double usedGb, double pct, const D2D1_COLOR_F& col) {
             brAux->SetColor(pal.label);
@@ -337,6 +342,7 @@ bool RenderEngine::RenderWidgetToWindow(
     const AnimatedMetrics& anim,
     float hoverProgress,
     float pressProgress,
+    TaskbarTone theme,
     bool barsOnly) {
     WidgetDimensions dim = MeasureWidget(cfg);
     float scale = static_cast<float>(dpi) / 96.0f;
@@ -348,7 +354,7 @@ bool RenderEngine::RenderWidgetToWindow(
         const RECT bars{0, static_cast<LONG>(std::floor((dim.heightDip - 7.0f) * scale)),
                         static_cast<LONG>(std::ceil(265.0f * scale)), hPx};
         return RenderToDCompSurface(hwnd, wPx, hPx, dpi, [&](ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brMain, ID2D1SolidColorBrush* brAux) {
-            DrawWidgetContent(rt, brMain, brAux, dim, cfg, snap, history, gold, anim, hoverProgress, pressProgress);
+            DrawWidgetContent(rt, brMain, brAux, dim, cfg, snap, history, gold, anim, hoverProgress, pressProgress, theme);
         }, barsOnly ? &bars : nullptr);
     }
 
@@ -357,7 +363,7 @@ bool RenderEngine::RenderWidgetToWindow(
     ID2D1RenderTarget* rt = m_widgetTarget.rt;
     rt->BeginDraw();
     rt->Clear(D2D1::ColorF(0, 0, 0, 0));
-    DrawWidgetContent(rt, m_widgetTarget.brMain, m_widgetTarget.brAux, dim, cfg, snap, history, gold, anim, hoverProgress, pressProgress);
+    DrawWidgetContent(rt, m_widgetTarget.brMain, m_widgetTarget.brAux, dim, cfg, snap, history, gold, anim, hoverProgress, pressProgress, theme);
     if (FAILED(rt->EndDraw())) return false;
     return hwnd ? PresentWicToWindow(hwnd, ptScreen, m_widgetTarget.bitmap, wPx, hPx) : true;
 }

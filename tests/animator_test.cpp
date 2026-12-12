@@ -37,15 +37,18 @@ int main() {
     assert(std::fabs(mid.b - 0.5f) < 1e-5f);
     assert(std::fabs(mid.a - 0.6f) < 1e-5f);
 
-    D2D1_COLOR_F cur = c0;
-    bool colMoving = true;
-    int colSteps = 0;
-    while (colMoving && colSteps < 300) {
-        colMoving = anim::DampColor(cur, c1, 14.0f, 1.0f / 60.0f);
-        ++colSteps;
-    }
-    assert(!colMoving);
-    assert(cur.r == c1.r && cur.g == c1.g && cur.b == c1.b && cur.a == c1.a);
+    AlertMix cur = AlertMix::Load(70);
+    assert(cur.warn == 1 && cur.hot == 0);
+    assert(AlertMix::Load(69).warn == 0 && AlertMix::Load(87).warn == 1);
+    assert(AlertMix::Load(77, true).warn == 0 && AlertMix::Load(78, true).warn == 1);
+    assert(AlertMix::Load(89, true).warn == 1 && AlertMix::Load(90, true).hot == 1);
+    assert(AlertMix::Temperature(65).warn == 0 && AlertMix::Temperature(66).warn == 1);
+    assert(AlertMix::Temperature(79).warn == 1 && AlertMix::Temperature(80).hot == 1);
+    const auto hot = AlertMix::Load(88);
+    assert(cur.Step(hot, 1.f / 60) && cur.warn > 0 && cur.hot > 0);
+    assert(std::fabs(cur.warn + cur.hot - 1) < 1e-5f);
+    for (int i = 0; i < 60; ++i) cur.Step(hot, 1.f / 60);
+    assert(!cur.Step(hot, 1.f / 60) && cur.warn == 0 && cur.hot == 1);
 
     // 5. Skip invisible changes, but keep the original fill and timing across segment boundaries.
     double load = 2.0;

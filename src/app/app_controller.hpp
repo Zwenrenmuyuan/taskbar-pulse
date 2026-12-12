@@ -117,6 +117,7 @@ struct WidgetInstance {
     std::wstring deviceName;
 
     TaskbarPlacement lastPlacement{};
+    TaskbarTone background{};
     bool visible = false;
     bool fullscreenPaused = false;
     bool hovered = false;
@@ -209,7 +210,6 @@ inline AppState* GetApp(HWND hwnd) {
 
 void RequestAnimationFrame(AppState* app);
 void KickInteractiveAnimation(AppState* app, HWND focusHwnd = nullptr);
-void SyncAnimatedMetricTargetsImmediate(AppState* app);
 void ApplyRefreshTimer(AppState* app);
 void ApplyGoldTimer(AppState* app);
 void ExecuteMenuCommand(AppState* app, UINT cmd);

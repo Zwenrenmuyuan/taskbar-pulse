@@ -101,7 +101,7 @@ bool TaskbarLayoutReader::SameDisplay(const Layout& a, const Layout& b) {
 
 bool TaskbarLayoutReader::HasPendingLocked() const {
     for (const auto& entry : m_entries) {
-        if (entry.pending) return true;
+        if (entry.pending || entry.samplePending) return true;
     }
     return false;
 }
@@ -138,7 +138,13 @@ bool TaskbarLayoutReader::Read(HWND taskbar, const RECT& bounds, UINT dpi,
         it = std::prev(m_entries.end());
     }
     bool displayChanged = !SameDisplay(requested, it->request);
-    if (displayChanged) it->result.valid = false;
+    if (displayChanged) {
+        it->result.valid = false;
+        it->tone.reset();
+        it->samplePending = false;
+        it->sampleDue = 0;
+        it->row = {};
+    }
     if (displayChanged || now - it->lastRequest >= 1000) {
         it->request = requested;
         it->lastRequest = now;
@@ -150,6 +156,37 @@ bool TaskbarLayoutReader::Read(HWND taskbar, const RECT& bounds, UINT dpi,
     return true;
 }
 
+std::optional<TaskbarTone> TaskbarLayoutReader::ReadTone(HWND taskbar, RECT row) {
+    const auto now = GetTickCount64();
+    std::lock_guard lock(m_mutex);
+    for (auto& entry : m_entries) {
+        if (entry.request.taskbar != taskbar) continue;
+        if (!EqualRect(&row, &entry.row)) {
+            // Wait for positioning/dragging to settle, except on first show.
+            if (!IsRectEmpty(&entry.row)) entry.sampleDue = now + 600;
+            entry.row = row;
+            entry.samplePending = false;
+        }
+        if (now >= entry.sampleDue) {
+            entry.sampleDue = now + 30000;
+            entry.samplePending = true;
+            m_wake.notify_one();
+        }
+        return entry.tone;
+    }
+    return {};
+}
+
+void TaskbarLayoutReader::InvalidateTones(bool reset) {
+    std::lock_guard lock(m_mutex);
+    for (auto& entry : m_entries) {
+        if (reset) entry.tone.reset();
+        // Coalesce a burst of theme notifications and let Explorer repaint.
+        entry.samplePending = false;
+        entry.sampleDue = GetTickCount64() + 600;
+    }
+}
+
 void TaskbarLayoutReader::Run() {
     HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     {
@@ -158,6 +195,9 @@ void TaskbarLayoutReader::Run() {
         ComPtr<IUIAutomationCacheRequest> cache;
         for (;;) {
             Layout result;
+            RECT row{};
+            std::optional<TaskbarTone> previous;
+            ULONGLONG sampleDue = 0;
             {
                 std::unique_lock lock(m_mutex);
                 m_wake.wait(lock, [&] { return m_stop || HasPendingLocked(); });
@@ -165,14 +205,35 @@ void TaskbarLayoutReader::Run() {
                 const size_t n = m_entries.size();
                 for (size_t offset = 0; offset < n; ++offset) {
                     size_t idx = (m_nextCursor + offset) % n;
-                    if (m_entries[idx].pending) {
-                        result = m_entries[idx].request;
-                        m_entries[idx].pending = false;
+                    auto& entry = m_entries[idx];
+                    if (entry.pending || entry.samplePending) {
+                        result = entry.request;
+                        if (entry.pending) {
+                            entry.pending = false;
+                        } else {
+                            entry.samplePending = false;
+                            row = entry.row;
+                            previous = entry.tone;
+                            sampleDue = entry.sampleDue;
+                        }
                         m_nextCursor = (idx + 1) % n;
                         break;
                     }
                 }
                 if (!result.taskbar) continue;
+            }
+            if (sampleDue) {
+                // A screen read can wait for DWM. Never hold the UI's lock here.
+                auto tone = SampleTaskbarTone(result.taskbar, row, previous);
+                std::lock_guard lock(m_mutex);
+                for (auto& entry : m_entries) {
+                    if (entry.sampleDue != sampleDue || !EqualRect(&entry.row, &row) ||
+                        !SameDisplay(result, entry.request)) continue;
+                    if (tone) entry.tone = tone;
+                    else entry.sampleDue = GetTickCount64() + 5000;
+                    break;
+                }
+                continue;
             }
             if (SUCCEEDED(com) && !automation) {
                 if (!CreateReader(automation, controls, cache)) {

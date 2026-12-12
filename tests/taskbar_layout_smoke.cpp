@@ -37,6 +37,19 @@ int main() {
                 POINT screen = placement.ptWidgetClient;
                 MapWindowPoints(taskbar, nullptr, &screen, 1);
                 if (screen.x != placement.ptWidget.x || screen.y != placement.ptWidget.y) return 6;
+                if (offset == 0) {
+                    std::optional<TaskbarTone> tone;
+                    for (int retry = 0; retry < 20 && !tone; ++retry) {
+                        tone = host.ReadTone(taskbar, placement);
+                        if (!tone) Sleep(100);
+                    }
+                    if (!tone) return 7;
+                    std::printf("Background: %s, reinforced=%d\n", tone->light ? "light" : "dark", tone->reinforce);
+                    host.InvalidateTones(false);
+                    if (host.ReadTone(taskbar, placement) != tone) return 8;
+                    host.InvalidateTones(true);
+                    if (host.ReadTone(taskbar, placement)) return 9;
+                }
                 std::printf("Offset=%d, widget=(%ld,%ld)-(%ld,%ld), appliedOffset=%d\n",
                     offset, widget.left, widget.top, widget.right, widget.bottom,
                     placement.appliedOffsetXDip);

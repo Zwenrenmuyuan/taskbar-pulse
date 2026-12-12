@@ -71,8 +71,8 @@ void RenderEngine::DrawFlyoutContent(
 
     const float scale = static_cast<float>(dpi) / 96.0f;
     const bool light = ResolveEffectiveLightTheme(cfg);
-    const Palette pal = MakePalette(light, false);
-    const bool useAnimColors = anim.colorsInitialized && anim.lastLightTheme == light;
+    const Palette pal = MakePalette(light);
+    const auto alerts = anim.initialized ? anim.alerts : MetricAlerts::From(snap);
 
     constexpr float padX = 10.0f;
     constexpr float padTop = 7.0f;
@@ -273,8 +273,8 @@ void RenderEngine::DrawFlyoutContent(
 
             drawModel(L"CPU", snap.cpuName, 50, snap.hasCpuTemp, snap.cpuTempC);
 
-            D2D1_COLOR_F cpuTxtCol = useAnimColors ? anim.cpuCol : PickLoadColor(snap.cpuPercent, pal);
-            D2D1_COLOR_F cpuSigCol = useAnimColors ? anim.cpuSignalCol : PickSignalColor(snap.cpuPercent, pal.accentCpu, pal);
+            D2D1_COLOR_F cpuTxtCol = AlertColor(alerts.cpu, pal.labelStrong, pal);
+            D2D1_COLOR_F cpuSigCol = AlertColor(alerts.cpu, pal.accentCpu, pal);
             _snwprintf_s(buf, _countof(buf), _TRUNCATE, L"%.1f", snap.cpuPercent);
             float bigW = MeasureTextWidth(buf, m_fmtFlyCardBig, true);
             brMain->SetColor(cpuTxtCol);
@@ -314,7 +314,7 @@ void RenderEngine::DrawFlyoutContent(
                 } else {
                     wcscpy_s(buf, L"--");
                 }
-                brMain->SetColor(card.hasUsage ? PickLoadColor(card.percent, pal) : pal.muted);
+                brMain->SetColor(card.hasUsage ? AlertColor(AlertMix::Load(card.percent), pal.labelStrong, pal) : pal.muted);
                 DrawTextFormatted(rt, buf, m_fmtFlyCardBig, D2D1::RectF(52, y + 18, 97, y + 48), brMain, true);
                 if (card.hasUsage) {
                     const float x = 54 + MeasureTextWidth(buf, m_fmtFlyCardBig, true);
@@ -345,7 +345,7 @@ void RenderEngine::DrawFlyoutContent(
 
                 DrawMicroBarHistogram(rt, brMain, D2D1::RectF(215, y + 8, 316, y + 44),
                     history.count, [&](size_t i) { return history.GetOrdered(samples, i); },
-                    anim.initialized ? anim.gpuSparkCeil : 100.0, PickSignalColor(card.percent, accent, pal), slideOffset);
+                    anim.initialized ? anim.gpuSparkCeil : 100.0, AlertColor(AlertMix::Load(card.percent), accent, pal), slideOffset);
             };
             drawAdapter(1, 103, snap.gpu, history.gpu, L"独显", pal.accentGpu);
             drawAdapter(4, 157, snap.igpu, history.igpu, L"核显", pal.accentCpu);
@@ -362,8 +362,8 @@ void RenderEngine::DrawFlyoutContent(
                 drawTempPill(82.0f, 120.0f, snap.gpu.tempC);
             }
 
-            D2D1_COLOR_F gpuTxtCol = useAnimColors ? anim.gpuCol : PickLoadColor(snap.gpu.percent, pal);
-            D2D1_COLOR_F gpuSigCol = useAnimColors ? anim.gpuSignalCol : PickSignalColor(snap.gpu.percent, pal.accentGpu, pal);
+            D2D1_COLOR_F gpuTxtCol = AlertColor(alerts.gpu, pal.labelStrong, pal);
+            D2D1_COLOR_F gpuSigCol = AlertColor(alerts.gpu, pal.accentGpu, pal);
             float bigW = 24.0f;
             if (snap.gpu.hasUsage) {
                 if (snap.gpu.percent < 10.0) {
@@ -409,8 +409,8 @@ void RenderEngine::DrawFlyoutContent(
             // VRAM
             brAux->SetColor(pal.label);
             DrawTextFormatted(rt, L"显存 VRAM", m_fmtFlyCardLabel, D2D1::RectF(16.0f, 183.0f, 124.0f, 199.0f), brAux, false);
-            D2D1_COLOR_F vramTxtCol = snap.gpu.hasVram ? (useAnimColors ? anim.vramCol : PickLoadColor(snap.gpu.vramPercent, pal, true)) : pal.muted;
-            D2D1_COLOR_F vramSigCol = snap.gpu.hasVram ? (useAnimColors ? anim.vramSignalCol : PickSignalColor(snap.gpu.vramPercent, pal.accentVram, pal, true)) : pal.muted;
+            D2D1_COLOR_F vramTxtCol = snap.gpu.hasVram ? AlertColor(alerts.vram, pal.labelStrong, pal) : pal.muted;
+            D2D1_COLOR_F vramSigCol = snap.gpu.hasVram ? AlertColor(alerts.vram, pal.accentVram, pal) : pal.muted;
 
             if (snap.gpu.hasVram) {
                 _snwprintf_s(buf, _countof(buf), _TRUNCATE, L"%.0f%%", snap.gpu.vramPercent);
@@ -436,8 +436,8 @@ void RenderEngine::DrawFlyoutContent(
             // RAM
             brAux->SetColor(pal.label);
             DrawTextFormatted(rt, L"物理内存 RAM", m_fmtFlyCardLabel, D2D1::RectF(16.0f, 218.0f, 124.0f, 234.0f), brAux, false);
-            D2D1_COLOR_F ramTxtCol = useAnimColors ? anim.ramCol : PickLoadColor(snap.ramPercent, pal, true);
-            D2D1_COLOR_F ramSigCol = useAnimColors ? anim.ramSignalCol : PickSignalColor(snap.ramPercent, pal.accentRam, pal, true);
+            D2D1_COLOR_F ramTxtCol = AlertColor(alerts.ram, pal.labelStrong, pal);
+            D2D1_COLOR_F ramSigCol = AlertColor(alerts.ram, pal.accentRam, pal);
 
             _snwprintf_s(buf, _countof(buf), _TRUNCATE, L"%.0f%%", snap.ramPercent);
             float ramPctW = MeasureTextWidth(buf, m_fmtValue, true);
@@ -635,7 +635,8 @@ void RenderEngine::DrawFlyoutContent(
             const wchar_t* themeOpts[3] = { L"自动", L"浅色", L"深色" };
             const FlyoutControl themeCtrls[3] = { FlyoutControl::SegThemeAuto, FlyoutControl::SegThemeLight, FlyoutControl::SegThemeDark };
             int themeIdx = (cfg.theme == ThemeMode::Light) ? 1 : (cfg.theme == ThemeMode::Dark ? 2 : 0);
-            drawSegGroup(g1Top + kRowH, L"外观主题", themeOpts, themeCtrls, 3, themeIdx, 138.0f);
+            const auto themeLabel = cfg.style == VisualStyle::Minimal ? L"浮窗与菜单主题" : L"外观主题";
+            drawSegGroup(g1Top + kRowH, themeLabel, themeOpts, themeCtrls, 3, themeIdx, 138.0f);
 
             brMain->SetColor(pal.divider);
             rt->DrawLine(D2D1::Point2F(22.0f, g1Top + kRowH * 2.0f), D2D1::Point2F(innerW - 22.0f, g1Top + kRowH * 2.0f), brMain, 1.0f);

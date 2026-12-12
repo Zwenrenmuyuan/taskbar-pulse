@@ -9,6 +9,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <d2d1_1.h>
+#include "collectors/sensors.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -81,15 +82,6 @@ inline D2D1_COLOR_F LerpColor(const D2D1_COLOR_F& a, const D2D1_COLOR_F& b, floa
         a.a + (b.a - a.a) * k);
 }
 
-inline bool DampColor(D2D1_COLOR_F& current, const D2D1_COLOR_F& target, float speed, float dt, float eps = 0.004f) {
-    bool moving = false;
-    moving |= Damp(current.r, target.r, speed, dt, eps);
-    moving |= Damp(current.g, target.g, speed, dt, eps);
-    moving |= Damp(current.b, target.b, speed, dt, eps);
-    moving |= Damp(current.a, target.a, speed, dt, eps);
-    return moving;
-}
-
 } // namespace anim
 
 struct PopupMotionSpec {
@@ -105,6 +97,43 @@ struct PopupMotionSpec {
     float centerYRatio = 0.5f;
     float durationSec = 0.16f;
     bool easeOut = true;
+};
+
+// Animate the strength of each alert, not RGB. Each taskbar and the flyout
+// can then apply the same transition to a different palette.
+struct AlertMix {
+    float warn = 0, hot = 0;
+
+    static AlertMix Load(double pct, bool memory = false) {
+        if (pct >= (memory ? 90 : 88)) return {0, 1};
+        if (pct >= (memory ? 78 : 70)) return {1, 0};
+        return {};
+    }
+
+    static AlertMix Temperature(double temp) {
+        if (temp >= 80) return {0, 1};
+        if (temp >= 66) return {1, 0};
+        return {};
+    }
+
+    bool Step(AlertMix target, float dt) {
+        bool moving = anim::Damp(warn, target.warn, 18.f, dt, 0.004f);
+        moving |= anim::Damp(hot, target.hot, 18.f, dt, 0.004f);
+        return moving;
+    }
+};
+
+struct MetricAlerts {
+    AlertMix cpu, gpu, vram, ram, cpuTemp, gpuTemp;
+
+    static MetricAlerts From(const SystemSnapshot& s) {
+        return {AlertMix::Load(s.cpuPercent),
+                AlertMix::Load(s.gpu.hasUsage ? s.gpu.percent : 0),
+                AlertMix::Load(s.gpu.hasVram ? s.gpu.vramPercent : 0, true),
+                AlertMix::Load(s.ramPercent, true),
+                AlertMix::Temperature(s.hasCpuTemp ? s.cpuTempC : 0),
+                AlertMix::Temperature(s.gpu.hasTemp ? s.gpu.tempC : 0)};
+    }
 };
 
 struct AnimatedMetrics {
@@ -124,20 +153,7 @@ struct AnimatedMetrics {
     // 1.0 right after a new sample arrives -> smoothly settles to 0.0 (horizontal glide)
     float historySlide = 0.0f;
 
-    // Smoothly interpolated text & signal colors
-    bool colorsInitialized = false;
-    bool lastLightTheme = true;
-    bool lastMinimalStyle = false;
-    D2D1_COLOR_F cpuCol{};
-    D2D1_COLOR_F gpuCol{};
-    D2D1_COLOR_F vramCol{};
-    D2D1_COLOR_F ramCol{};
-    D2D1_COLOR_F cpuTempCol{};
-    D2D1_COLOR_F gpuTempCol{};
-    D2D1_COLOR_F cpuSignalCol{};
-    D2D1_COLOR_F gpuSignalCol{};
-    D2D1_COLOR_F vramSignalCol{};
-    D2D1_COLOR_F ramSignalCol{};
+    MetricAlerts alerts{};
 };
 
 enum class FlyoutControl : int {

@@ -53,6 +53,7 @@ $sources = @(
     (Join-Path $root "src\render\flyout_renderer.cpp"),
     (Join-Path $root "src\render\menu_renderer.cpp"),
     (Join-Path $root "src\taskbar\taskbar_host.cpp"),
+    (Join-Path $root "src\taskbar\taskbar_theme.cpp"),
     (Join-Path $root "src\taskbar\taskbar_layout.cpp")
 )
 
