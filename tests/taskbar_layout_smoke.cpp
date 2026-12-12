@@ -44,7 +44,8 @@ int main() {
                         if (!tone) Sleep(100);
                     }
                     if (!tone) return 7;
-                    std::printf("Background: %s, reinforced=%d\n", tone->light ? "light" : "dark", tone->reinforce);
+                    std::printf("Background: %s, frameless opacity=%.3f, reinforce capsule=%d\n",
+                        tone->light ? "light" : "dark", tone->framelessOpacity, tone->reinforceCapsule);
                     host.InvalidateTones(false);
                     if (host.ReadTone(taskbar, placement) != tone) return 8;
                     host.InvalidateTones(true);

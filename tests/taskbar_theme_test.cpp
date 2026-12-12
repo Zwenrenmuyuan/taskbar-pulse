@@ -7,25 +7,47 @@ static TaskbarTone Solid(uint32_t rgb, std::optional<TaskbarTone> last = {}) {
     return ClassifyTaskbar({rgb, rgb, rgb, rgb, rgb}, last);
 }
 
-static float Contrast(D2D1_COLOR_F ink, uint32_t background) {
+static float Contrast(D2D1_COLOR_F ink, uint32_t background, float opacity = 0, bool light = false) {
     assert(ink.a == 1.f);
     auto byte = [](float x) { return static_cast<uint32_t>(std::lround(x * 255)); };
     const auto rgb = byte(ink.r) << 16 | byte(ink.g) << 8 | byte(ink.b);
-    float a = TaskbarLuminance(rgb) + 0.05f, b = TaskbarLuminance(background) + 0.05f;
+    float a = TaskbarLuminance(rgb) + 0.05f, b = TaskbarLuminance(background, light ? 1.f : 0.f, opacity) + 0.05f;
     return std::max(a, b) / std::min(a, b);
 }
 
 int main() {
     constexpr uint32_t sky = 0xe3eef9, charcoal = 0x202128;
     const auto light = Solid(sky), dark = Solid(charcoal);
-    assert(light.light && !light.reinforce && !dark.light && !dark.reinforce);
-    assert(Solid(0x346196).reinforce && Solid(0xb58b61).reinforce);
+    assert(light.light && !light.framelessOpacity && !dark.light && !dark.framelessOpacity);
+    assert(Solid(0x346196).framelessOpacity > 0 && Solid(0xb58b61).framelessOpacity > 0);
     assert(ClassifyTaskbar({sky, sky, charcoal, sky, sky}, {}) == light);
-    assert(ClassifyTaskbar({sky, charcoal, sky, charcoal, sky}, {}).reinforce);
+    assert(ClassifyTaskbar({sky, charcoal, sky, charcoal, sky}, {}).framelessOpacity > 0);
     assert(Solid(0x7c7c7c, light).light && !Solid(0x7c7c7c, dark).light);
     assert(Solid(sky, dark) == light && Solid(charcoal, light) == dark);
 
     AppConfig cfg;
+    // Two dark taskbars at 125% and 150% scaling straddle the capsule threshold.
+    const auto first = ClassifyTaskbar({0x373f4f, 0x373f4f, 0x363e4d, 0x353d4c, 0x394050}, {});
+    const auto second = ClassifyTaskbar({0x394658, 0x3c485b, 0x364154, 0x303949, 0x2e3647}, {});
+    assert(!first.reinforceCapsule && second.reinforceCapsule);
+    cfg.style = VisualStyle::Minimal;
+    assert(ResolveWidgetTheme(cfg, first) == dark && ResolveWidgetTheme(cfg, second) == dark);
+    assert(Solid(0x3c485b, Solid(0x777777)).framelessOpacity == 0);
+    assert(Contrast(MakeWidgetPalette(second).hot, 0x3c485b) >= 4.5f);
+
+    // Verify the entire gray ramp, including both sides of the transparency cutoff.
+    auto prev = Solid(0);
+    for (uint32_t gray = 0; gray < 256; ++gray) {
+        const auto rgb = gray * 0x010101;
+        const auto tone = Solid(rgb, prev);
+        const auto pal = MakeWidgetPalette(tone);
+        for (auto ink : {pal.labelStrong, pal.label, pal.muted, pal.warn, pal.hot})
+            assert(Contrast(ink, rgb, tone.framelessOpacity, tone.light) >= 4.5f);
+        if (tone.light == prev.light)
+            assert(std::fabs(tone.framelessOpacity - prev.framelessOpacity) <= 2.f / 64);
+        prev = tone;
+    }
+
     for (auto bg : {light, dark}) {
         for (auto mode : {ThemeMode::Auto, ThemeMode::Light, ThemeMode::Dark}) {
             cfg.theme = mode;
@@ -35,8 +57,8 @@ int main() {
             const auto capsule = ResolveWidgetTheme(cfg, bg);
             const bool manual = mode != ThemeMode::Auto;
             assert(capsule.light == (manual ? mode == ThemeMode::Light : bg.light));
-            assert(capsule.reinforce == (capsule.light != bg.light));
-            if (capsule.reinforce) assert(MakeWidgetPalette(capsule).capsuleBg.a >= 0.9f);
+            assert(capsule.reinforceCapsule == (capsule.light != bg.light));
+            if (capsule.reinforceCapsule) assert(MakeWidgetPalette(capsule).capsuleBg.a >= 0.9f);
         }
         const auto pal = MakeWidgetPalette(bg);
         const auto rgb = bg.light ? sky : charcoal;

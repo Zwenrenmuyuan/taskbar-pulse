@@ -182,9 +182,9 @@ inline Palette MakeWidgetPalette(TaskbarTone tone) {
     if (tone.light) {
         p.label = Rgba(61, 65, 76);
         p.muted = Rgba(78, 83, 95);
-        p.warn = Rgba(143, 75, 5);
+        p.warn = D2D1::ColorF(kLightWidgetWarn);
         p.hot = Rgba(181, 29, 34);
-        if (tone.reinforce) {
+        if (tone.reinforceCapsule) {
             p.capsuleBg = Rgba(248, 249, 252, 0.91f);
             p.capsuleBgHover = Rgba(255, 255, 255, 0.97f);
             p.capsuleBgPressed = Rgba(236, 239, 244, 0.95f);
@@ -192,8 +192,8 @@ inline Palette MakeWidgetPalette(TaskbarTone tone) {
     } else {
         p.label = Rgba(207, 211, 222);
         p.muted = Rgba(190, 196, 208);
-        p.hot = Rgba(255, 139, 139);
-        if (tone.reinforce) {
+        p.hot = D2D1::ColorF(kDarkWidgetHot);
+        if (tone.reinforceCapsule) {
             p.capsuleBg = Rgba(26, 28, 34, 0.92f);
             p.capsuleBgHover = Rgba(41, 43, 50, 0.95f);
             p.capsuleBgPressed = Rgba(19, 21, 26, 0.96f);

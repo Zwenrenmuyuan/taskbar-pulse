@@ -117,7 +117,7 @@ struct WidgetInstance {
     std::wstring deviceName;
 
     TaskbarPlacement lastPlacement{};
-    TaskbarTone background{};
+    TaskbarTone widgetTheme{};
     bool visible = false;
     bool fullscreenPaused = false;
     bool hovered = false;

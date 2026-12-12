@@ -61,9 +61,8 @@ void RenderEngine::DrawWidgetContent(
     } else {
         const auto rr = D2D1::RoundedRect(
             D2D1::RectF(0.5f, 1.0f, dim.widthDip - 0.5f, dim.heightDip - 1.0f), 7.5f, 7.5f);
-        if (theme.reinforce) {
-            // Only accent/mixed backgrounds need a translucent backing in frameless mode.
-            brMain->SetColor(light ? Rgba(255, 255, 255, 0.65f) : Rgba(9, 11, 16, 0.68f));
+        if (theme.framelessOpacity > 0) {
+            brMain->SetColor(D2D1::ColorF(light ? 0xffffffu : 0x000000u, theme.framelessOpacity));
             rt->FillRoundedRectangle(rr, brMain);
         }
         float pillT = std::max(hoverT, pressT);

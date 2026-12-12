@@ -62,7 +62,7 @@ void RenderWidget(AppState* app, WidgetInstance& w, bool barsOnly) {
         app->anim,
         w.hoverProgress,
         w.pressProgress,
-        ResolveWidgetTheme(app->cfg, w.background),
+        w.widgetTheme,
         barsOnly);
 }
 
@@ -221,8 +221,9 @@ void SyncWidgetPlacement(AppState* app, bool forceRender) {
 
         const auto background = app->host.ReadTone(tb.hwndTaskbar, p)
                                     .value_or(TaskbarTone{IsSystemLightTheme(), false});
-        const bool toneChanged = background != w->background;
-        w->background = background;
+        const auto theme = ResolveWidgetTheme(app->cfg, background);
+        const bool toneChanged = theme != w->widgetTheme;
+        w->widgetTheme = theme;
         if (!prevVis || changedSizeOrDpiOrY || forceRender || resumedFromFullscreen || toneChanged) {
             w->visible = true;
             RenderWidget(app, *w);
