@@ -10,7 +10,6 @@
 
 struct TaskbarTone {
     bool light;
-    bool reinforceCapsule;
     float framelessOpacity = 0;
     bool operator==(const TaskbarTone&) const = default;
 };
@@ -57,14 +56,11 @@ inline TaskbarTone ClassifyTaskbar(const std::array<uint32_t, 5>& samples,
     const float threshold = !previous ? 0.20f : (previous->light ? 0.16f : 0.24f);
     const bool light = values[2].first >= threshold;
     const auto [luminance, rgb] = values[light ? 1 : 3];
-    const bool reinforced = previous && previous->reinforceCapsule;
-    const bool capsule = light ? luminance < (reinforced ? 0.64f : 0.57f)
-                               : luminance > (reinforced ? 0.043f : 0.058f);
-    return {light, capsule, FramelessOpacity(light, luminance, rgb)};
+    return {light, FramelessOpacity(light, luminance, rgb)};
 }
 
 inline TaskbarTone ResolveWidgetTheme(const AppConfig& cfg, TaskbarTone background) {
-    if (cfg.style == VisualStyle::Minimal) return {background.light, false, background.framelessOpacity};
+    if (cfg.style == VisualStyle::Minimal) return background;
     const bool light = cfg.theme == ThemeMode::Auto ? background.light : cfg.theme == ThemeMode::Light;
-    return {light, background.reinforceCapsule || light != background.light};
+    return {light};
 }

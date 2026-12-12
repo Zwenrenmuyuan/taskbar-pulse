@@ -83,10 +83,11 @@ struct Palette {
 inline Palette MakePalette(bool light) {
     Palette p;
     p.light = light;
+    // Opaque fills keep capsule colors independent of the wallpaper on each monitor.
     if (light) {
-        p.capsuleBg = Rgba(255, 255, 255, 0.56f);
-        p.capsuleBgHover = Rgba(255, 255, 255, 0.80f);
-        p.capsuleBgPressed = Rgba(244, 244, 247, 0.90f);
+        p.capsuleBg = Rgba(245, 247, 251);
+        p.capsuleBgHover = Rgba(255, 255, 255);
+        p.capsuleBgPressed = Rgba(235, 238, 244);
         p.capsuleBorder = Rgba(20, 20, 24, 0.085f);
         p.capsuleHighlight = Rgba(255, 255, 255, 0.62f);
         p.divider = Rgba(20, 20, 24, 0.078f);
@@ -128,9 +129,9 @@ inline Palette MakePalette(bool light) {
         p.badgeHotBg = Rgba(220, 38, 38, 0.13f);
         p.badgeHotFg = Rgba(185, 28, 28, 1.0f);
     } else {
-        p.capsuleBg = Rgba(255, 255, 255, 0.072f);
-        p.capsuleBgHover = Rgba(255, 255, 255, 0.125f);
-        p.capsuleBgPressed = Rgba(255, 255, 255, 0.045f);
+        p.capsuleBg = Rgba(41, 44, 52);
+        p.capsuleBgHover = Rgba(56, 59, 68);
+        p.capsuleBgPressed = Rgba(32, 34, 41);
         p.capsuleBorder = Rgba(255, 255, 255, 0.105f);
         p.capsuleHighlight = Rgba(255, 255, 255, 0.07f);
         p.divider = Rgba(255, 255, 255, 0.082f);
@@ -184,20 +185,10 @@ inline Palette MakeWidgetPalette(TaskbarTone tone) {
         p.muted = Rgba(78, 83, 95);
         p.warn = D2D1::ColorF(kLightWidgetWarn);
         p.hot = Rgba(181, 29, 34);
-        if (tone.reinforceCapsule) {
-            p.capsuleBg = Rgba(248, 249, 252, 0.91f);
-            p.capsuleBgHover = Rgba(255, 255, 255, 0.97f);
-            p.capsuleBgPressed = Rgba(236, 239, 244, 0.95f);
-        }
     } else {
         p.label = Rgba(207, 211, 222);
         p.muted = Rgba(190, 196, 208);
         p.hot = D2D1::ColorF(kDarkWidgetHot);
-        if (tone.reinforceCapsule) {
-            p.capsuleBg = Rgba(26, 28, 34, 0.92f);
-            p.capsuleBgHover = Rgba(41, 43, 50, 0.95f);
-            p.capsuleBgPressed = Rgba(19, 21, 26, 0.96f);
-        }
     }
     return p;
 }

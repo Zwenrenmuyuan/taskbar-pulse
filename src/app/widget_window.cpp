@@ -150,6 +150,7 @@ void SyncWidgetPlacement(AppState* app, bool forceRender) {
 
     std::vector<HWND> ownWindows = CollectOwnWindows(app);
     WidgetDimensions dim = app->renderer.MeasureWidget(app->cfg);
+    const bool needsBackground = app->cfg.style == VisualStyle::Minimal || app->cfg.theme == ThemeMode::Auto;
     bool anyResumedFromFullscreen = false;
 
     for (const auto& tb : targets) {
@@ -219,8 +220,10 @@ void SyncWidgetPlacement(AppState* app, bool forceRender) {
         }
         w->lastPlacement = p;
 
-        const auto background = app->host.ReadTone(tb.hwndTaskbar, p)
-                                    .value_or(TaskbarTone{IsSystemLightTheme(), false});
+        TaskbarTone background{};
+        if (needsBackground) {
+            background = app->host.ReadTone(tb.hwndTaskbar, p).value_or(TaskbarTone{IsSystemLightTheme()});
+        }
         const auto theme = ResolveWidgetTheme(app->cfg, background);
         const bool toneChanged = theme != w->widgetTheme;
         w->widgetTheme = theme;

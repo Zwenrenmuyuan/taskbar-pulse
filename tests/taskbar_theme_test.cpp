@@ -7,11 +7,15 @@ static TaskbarTone Solid(uint32_t rgb, std::optional<TaskbarTone> last = {}) {
     return ClassifyTaskbar({rgb, rgb, rgb, rgb, rgb}, last);
 }
 
-static float Contrast(D2D1_COLOR_F ink, uint32_t background, float opacity = 0, bool light = false) {
-    assert(ink.a == 1.f);
+static uint32_t OpaqueRgb(D2D1_COLOR_F color) {
+    assert(color.a == 1.f);
     auto byte = [](float x) { return static_cast<uint32_t>(std::lround(x * 255)); };
-    const auto rgb = byte(ink.r) << 16 | byte(ink.g) << 8 | byte(ink.b);
-    float a = TaskbarLuminance(rgb) + 0.05f, b = TaskbarLuminance(background, light ? 1.f : 0.f, opacity) + 0.05f;
+    return byte(color.r) << 16 | byte(color.g) << 8 | byte(color.b);
+}
+
+static float Contrast(D2D1_COLOR_F ink, uint32_t background, float opacity = 0, bool light = false) {
+    float a = TaskbarLuminance(OpaqueRgb(ink)) + 0.05f;
+    float b = TaskbarLuminance(background, light ? 1.f : 0.f, opacity) + 0.05f;
     return std::max(a, b) / std::min(a, b);
 }
 
@@ -26,10 +30,9 @@ int main() {
     assert(Solid(sky, dark) == light && Solid(charcoal, light) == dark);
 
     AppConfig cfg;
-    // Two dark taskbars at 125% and 150% scaling straddle the capsule threshold.
+    // Two dark taskbars at 125% and 150% used to select different capsule fills.
     const auto first = ClassifyTaskbar({0x373f4f, 0x373f4f, 0x363e4d, 0x353d4c, 0x394050}, {});
     const auto second = ClassifyTaskbar({0x394658, 0x3c485b, 0x364154, 0x303949, 0x2e3647}, {});
-    assert(!first.reinforceCapsule && second.reinforceCapsule);
     cfg.style = VisualStyle::Minimal;
     assert(ResolveWidgetTheme(cfg, first) == dark && ResolveWidgetTheme(cfg, second) == dark);
     assert(Solid(0x3c485b, Solid(0x777777)).framelessOpacity == 0);
@@ -48,19 +51,24 @@ int main() {
         prev = tone;
     }
 
-    for (auto bg : {light, dark}) {
-        for (auto mode : {ThemeMode::Auto, ThemeMode::Light, ThemeMode::Dark}) {
-            cfg.theme = mode;
+    for (auto mode : {ThemeMode::Auto, ThemeMode::Light, ThemeMode::Dark}) {
+        cfg.theme = mode;
+        for (auto bg : {light, dark, first, second, Solid(0x346196), Solid(0xb58b61)}) {
             cfg.style = VisualStyle::Minimal;
             assert(ResolveWidgetTheme(cfg, bg) == bg);
             cfg.style = VisualStyle::Capsule;
             const auto capsule = ResolveWidgetTheme(cfg, bg);
-            const bool manual = mode != ThemeMode::Auto;
-            assert(capsule.light == (manual ? mode == ThemeMode::Light : bg.light));
-            assert(capsule.reinforceCapsule == (capsule.light != bg.light));
-            if (capsule.reinforceCapsule) assert(MakeWidgetPalette(capsule).capsuleBg.a >= 0.9f);
+            const bool useLight = mode == ThemeMode::Auto ? bg.light : mode == ThemeMode::Light;
+            assert(capsule == (useLight ? light : dark));
         }
+    }
+    for (auto bg : {light, dark}) {
         const auto pal = MakeWidgetPalette(bg);
+        for (auto fill : {pal.capsuleBg, pal.capsuleBgHover, pal.capsuleBgPressed}) {
+            const auto surface = OpaqueRgb(fill);
+            for (auto ink : {pal.labelStrong, pal.label, pal.muted, pal.warn, pal.hot})
+                assert(Contrast(ink, surface) >= 4.5f);
+        }
         const auto rgb = bg.light ? sky : charcoal;
         for (auto ink : {pal.labelStrong, pal.label, pal.muted, pal.warn, pal.hot})
             assert(Contrast(ink, rgb) >= 4.5f);
@@ -68,5 +76,5 @@ int main() {
         assert(Contrast(value, rgb) >= 4.5f);
         assert(std::fabs(value.r - (pal.warn.r + pal.hot.r) * 0.5f) < 1e-5f);
     }
-    std::puts("PASS: taskbar tone, stability, opposite themes, label and alert contrast");
+    std::puts("PASS: taskbar tone, cross-monitor capsule colors, label and alert contrast");
 }
