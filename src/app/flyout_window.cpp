@@ -17,6 +17,13 @@ void SetClickThrough(HWND hwnd, bool enabled) {
     }
 }
 
+void FinishHidingFlyout(AppState* app) {
+    KillTimer(app->hwndFlyout, kTimerFlyoutHideId);
+    SetClickThrough(app->hwndFlyout, false);
+    ShowWindow(app->hwndFlyout, SW_HIDE);
+    app->renderer.ReleaseFlyoutResources();
+}
+
 FlyoutControl HitTestFlyoutControl(const FlyoutHitMap& map, POINT pt) {
     constexpr int kCount = static_cast<int>(FlyoutControl::Count);
     for (int i = 0; i < kCount; ++i) {
@@ -287,11 +294,7 @@ void SelectSheetDisplayItem(AppState* app, HWND hwnd, int itemIdx) {
 void HideFlyout(AppState* app, bool animate) {
     if (!app || !app->hwndFlyout) return;
     if (!app->flyoutVisible) {
-        if (!animate) {
-            KillTimer(app->hwndFlyout, kTimerFlyoutHideId);
-            SetClickThrough(app->hwndFlyout, false);
-            ShowWindow(app->hwndFlyout, SW_HIDE);
-        }
+        if (!animate) FinishHidingFlyout(app);
         return;
     }
     app->flyoutVisible = false;
@@ -319,13 +322,11 @@ void HideFlyout(AppState* app, bool animate) {
         app->renderer.AnimateWindowVisual(app->hwndFlyout, app->flyoutDpi, m);
         SetTimer(app->hwndFlyout, kTimerFlyoutHideId, 72, nullptr);
     } else {
-        KillTimer(app->hwndFlyout, kTimerFlyoutHideId);
-        SetClickThrough(app->hwndFlyout, false);
-        ShowWindow(app->hwndFlyout, SW_HIDE);
+        FinishHidingFlyout(app);
     }
 }
 
-void RenderAndPositionFlyout(AppState* app) {
+void RenderAndPositionFlyout(AppState* app, bool chartsOnly) {
     if (!app->flyoutVisible || !app->hwndFlyout) return;
     WidgetDimensions dim = RenderEngine::FlyoutDimensions();
 
@@ -373,7 +374,8 @@ void RenderAndPositionFlyout(AppState* app) {
         : (rcAnchor.top - fhPx - gap);
     fy = std::clamp(fy, static_cast<int>(rcMon.top) + gap, static_cast<int>(rcMon.bottom) - fhPx - gap);
 
-    FlyoutDisplayOptions dispOpts = BuildFlyoutDisplayOptions(app);
+    FlyoutDisplayOptions dispOpts;
+    if (app->flyoutAnim.settingsSlide > 0.0f) dispOpts = BuildFlyoutDisplayOptions(app);
 
     app->renderer.RenderFlyoutToWindow(
         app->hwndFlyout,
@@ -390,7 +392,8 @@ void RenderAndPositionFlyout(AppState* app) {
         app->flyoutHoverCtrl,
         app->flyoutPressedCtrl,
         app->flyoutSheetHoverIdx,
-        app->flyoutHitMap);
+        app->flyoutHitMap,
+        chartsOnly);
 }
 
 void ShowFlyout(AppState* app, HWND anchorWidget) {
@@ -479,11 +482,8 @@ LRESULT CALLBACK FlyoutWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 
         case WM_TIMER:
             if (wParam == kTimerFlyoutHideId) {
-                KillTimer(hwnd, kTimerFlyoutHideId);
-                if (!app->flyoutVisible) {
-                    SetClickThrough(hwnd, false);
-                    ShowWindow(hwnd, SW_HIDE);
-                }
+                if (!app->flyoutVisible) FinishHidingFlyout(app);
+                else KillTimer(hwnd, kTimerFlyoutHideId);
                 return 0;
             }
             break;

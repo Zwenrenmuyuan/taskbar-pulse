@@ -65,6 +65,7 @@ $libs = @(
     "-ldwmapi",
     "-lwindowscodecs",
     "-liphlpapi",
+    "-limm32",
     "-lpowrprof",
     "-lpdh",
     "-ldxgi",

@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -132,21 +132,20 @@ jobs:
           $exe = "build/TaskbarMonitor.exe"
           $sums = "build/SHA256SUMS.txt"
 
-          if ($env:GITHUB_REF -clike "refs/tags/v*") {
-            $tag = $env:GITHUB_REF_NAME
-            $ErrorActionPreference = "Continue"
-            gh release view $tag *> $null
-            $releaseExists = ($LASTEXITCODE -eq 0)
-            $ErrorActionPreference = "Stop"
+          $isTag = $env:GITHUB_REF -clike "refs/tags/v*"
+          $tag = if ($isTag) { $env:GITHUB_REF_NAME } else { "build-$env:GITHUB_RUN_NUMBER" }
 
-            if ($releaseExists) {
-              gh release upload $tag $exe $sums --clobber
-              if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
-            } else {
-              gh release create $tag $exe $sums --title $tag --generate-notes
-              if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
-            }
-          } elseif ($env:GITHUB_REF -ceq "refs/heads/main") {
+          # A rerun keeps the same run number. Never modify published assets or tags.
+          $draft = gh release view $tag --json isDraft --jq ".isDraft" 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            if ($draft -eq "true") { throw "Release $tag is an unfinished draft. Check its assets before publishing." }
+            Write-Host "Release $tag already exists. Skipping publication."
+            exit 0
+          }
+
+          if ($isTag) {
+            gh release create $tag $exe $sums --verify-tag --title $tag --generate-notes
+          } else {
             $shortSha = $env:GITHUB_SHA.Substring(0, 7)
             $commitMsg = (git -c core.quotepath=false log -1 --pretty=%s).Trim()
             $builtAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'")
@@ -170,21 +169,10 @@ jobs:
             ) -join "`n"
             [System.IO.File]::WriteAllText($notesPath, $notes, [System.Text.UTF8Encoding]::new($false))
 
-            git push --force origin "HEAD:refs/tags/latest"
-            if ($LASTEXITCODE -ne 0) { throw "Failed to update latest tag" }
-
-            $ErrorActionPreference = "Continue"
-            gh release view latest *> $null
-            $releaseExists = ($LASTEXITCODE -eq 0)
-            $ErrorActionPreference = "Stop"
-
-            if ($releaseExists) {
-              gh release upload latest $exe $sums --clobber
-              if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
-              gh release edit latest --title "Latest Build ($shortSha)" --notes-file $notesPath
-              if ($LASTEXITCODE -ne 0) { throw "gh release edit failed" }
-            } else {
-              gh release create latest $exe $sums --title "Latest Build ($shortSha)" --notes-file $notesPath
-              if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
-            }
+            # An older build can finish after a newer push or be rerun later.
+            $headSha = gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq ".sha"
+            if ($LASTEXITCODE -ne 0) { throw "Cannot resolve main" }
+            $latest = if ($headSha -eq $env:GITHUB_SHA) { "--latest" } else { "--latest=false" }
+            gh release create $tag $exe $sums --target $env:GITHUB_SHA $latest --title "Build #$env:GITHUB_RUN_NUMBER ($shortSha)" --notes-file $notesPath
           }
+          if ($LASTEXITCODE -ne 0) { throw "Failed to publish $tag" }

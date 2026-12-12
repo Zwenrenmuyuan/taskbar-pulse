@@ -185,6 +185,31 @@ bool RenderEngine::EnsureWicTarget(WicTarget& target, int widthPx, int heightPx,
     return true;
 }
 
+IDWriteTextLayout* RenderEngine::GetLayout(const wchar_t* text, IDWriteTextFormat* fmt,
+    float width, float height, bool tabular, bool trim) {
+    if (!text || !*text || !fmt || !m_dwFactory) return nullptr;
+    // The flyout reuses one format for both leading and trailing text.
+    const auto alignment = fmt->GetTextAlignment();
+    for (auto& item : m_layouts) {
+        if (item.format == fmt && item.width == width && item.height == height &&
+            item.alignment == alignment && item.tabular == tabular && item.trim == trim &&
+            item.text == text) return item.layout.Get();
+    }
+
+    const auto len = static_cast<UINT32>(wcslen(text));
+    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+    if (FAILED(m_dwFactory->CreateTextLayout(text, len, fmt, width, height, &layout))) return nullptr;
+    if (tabular && m_tabularTypo) layout->SetTypography(m_tabularTypo, DWRITE_TEXT_RANGE{0, len});
+    if (trim) {
+        DWRITE_TRIMMING options{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+        layout->SetTrimming(&options, nullptr);
+    }
+    auto& item = m_layouts[m_nextLayout];
+    item = {text, fmt, width, height, alignment, tabular, trim, std::move(layout)};
+    m_nextLayout = (m_nextLayout + 1) % m_layouts.size();
+    return item.layout.Get();
+}
+
 void RenderEngine::DrawTextFormatted(
     ID2D1RenderTarget* rt,
     const wchar_t* text,
@@ -192,42 +217,21 @@ void RenderEngine::DrawTextFormatted(
     const D2D1_RECT_F& rect,
     ID2D1Brush* brush,
     bool tabularFigures) {
-    if (!text || !*text || !fmt || !brush) return;
-    UINT32 len = static_cast<UINT32>(wcslen(text));
-    float maxW = std::max(1.0f, rect.right - rect.left);
-    float maxH = std::max(1.0f, rect.bottom - rect.top);
-
-    IDWriteTextLayout* layout = nullptr;
-    if (SUCCEEDED(m_dwFactory->CreateTextLayout(text, len, fmt, maxW, maxH, &layout)) && layout) {
-        if (tabularFigures && m_tabularTypo) {
-            layout->SetTypography(m_tabularTypo, DWRITE_TEXT_RANGE{ 0, len });
-        }
-        DWRITE_TRIMMING trim{ DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
-        layout->SetTrimming(&trim, nullptr);
-        rt->DrawTextLayout(D2D1::Point2F(rect.left, rect.top), layout, brush);
-        layout->Release();
-    }
+    if (!brush) return;
+    auto* layout = GetLayout(text, fmt, std::max(1.0f, rect.right - rect.left),
+        std::max(1.0f, rect.bottom - rect.top), tabularFigures, true);
+    if (layout) rt->DrawTextLayout(D2D1::Point2F(rect.left, rect.top), layout, brush);
 }
 
-float RenderEngine::MeasureTextWidth(
-    const wchar_t* text,
-    IDWriteTextFormat* fmt,
-    bool tabularFigures) const {
-    if (!text || !*text || !fmt || !m_dwFactory) return 0.0f;
-    UINT32 len = static_cast<UINT32>(wcslen(text));
-    IDWriteTextLayout* layout = nullptr;
-    float width = 0.0f;
-    if (SUCCEEDED(m_dwFactory->CreateTextLayout(text, len, fmt, 200.0f, 32.0f, &layout)) && layout) {
-        if (tabularFigures && m_tabularTypo) {
-            layout->SetTypography(m_tabularTypo, DWRITE_TEXT_RANGE{ 0, len });
-        }
-        DWRITE_TEXT_METRICS tm{};
-        if (SUCCEEDED(layout->GetMetrics(&tm))) {
-            width = tm.widthIncludingTrailingWhitespace;
-        }
-        layout->Release();
-    }
-    return width;
+float RenderEngine::MeasureTextWidth(const wchar_t* text, IDWriteTextFormat* fmt, bool tabularFigures) {
+    auto* layout = GetLayout(text, fmt, 200.0f, 32.0f, tabularFigures, false);
+    DWRITE_TEXT_METRICS metrics{};
+    return layout && SUCCEEDED(layout->GetMetrics(&metrics)) ? metrics.widthIncludingTrailingWhitespace : 0.0f;
+}
+
+void RenderEngine::ReleaseFlyoutResources() {
+    m_flyoutBackground.Reset();
+    ReleaseWicTarget(m_flyoutTarget);
 }
 
 float RenderEngine::MeasureMenuLabelWidth(const wchar_t* text) const {
@@ -276,6 +280,7 @@ void RenderEngine::ResetWidgetTarget(HWND hwnd) {
 }
 
 void RenderEngine::ResetDCompDevice() {
+    m_flyoutBackground.Reset();
     ResetWidgetTarget(nullptr);
     SafeRelease(m_dcompBrAux);
     SafeRelease(m_dcompBrMain);
@@ -294,10 +299,10 @@ bool RenderEngine::EnsureDCompDevice() {
 
     D3D_FEATURE_LEVEL fl{};
     UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED;
-    // Prefer WARP for D3D11 so the helper doesn't pull heavy GPU driver private heaps (~4 MB vs ~55 MB);
-    // DirectComposition still composites the resulting surface and runs Visual animations on the GPU inside DWM.
+    // The surfaces are small. Keep WARP rasterization on the UI thread instead
+    // of waking a pool of workers. DWM still composites and animates the visuals.
     HRESULT hr = D3D11CreateDevice(
-        nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags,
+        nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
         nullptr, 0, D3D11_SDK_VERSION, &m_d3dDevice, &fl, nullptr);
     if (FAILED(hr)) {
         hr = D3D11CreateDevice(

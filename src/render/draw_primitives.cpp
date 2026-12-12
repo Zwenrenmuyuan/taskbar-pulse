@@ -56,14 +56,13 @@ void DrawSegmentedMeter(
     const float segW = (w - gap * static_cast<float>(segments - 1)) / static_cast<float>(segments);
     if (segW <= 0.8f) return;
     const float rad = std::min(1.6f, std::min(segW, h) * 0.42f);
-    const float exactLit = static_cast<float>(std::clamp(pct / 100.0, 0.0, 1.0) * static_cast<double>(segments));
+    const float exactLit = anim::MeterFill(pct, segments);
 
     for (int i = 0; i < segments; ++i) {
         float sx = x + static_cast<float>(i) * (segW + gap);
         D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(D2D1::RectF(sx, y, sx + segW, y + h), rad, rad);
 
-        float frac = std::clamp(exactLit - static_cast<float>(i), 0.0f, 1.0f);
-        if (i == 0 && pct > 0.1) frac = 1.0f;
+        const float frac = std::clamp(exactLit - static_cast<float>(i), 0.0f, 1.0f);
 
         if (frac >= 0.99f) {
             brush->SetColor(fillCol);

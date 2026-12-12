@@ -51,6 +51,27 @@ inline bool DampDouble(double& current, double target, float speed, float dt, do
     return true;
 }
 
+inline constexpr int kCpuSegments = 10;
+inline constexpr int kGpuSegments = 9;
+inline constexpr int kSplitGpuSegments = 5;
+inline constexpr int kMemorySegments = 7;
+inline constexpr int kOverviewSegments = 24;
+
+// The first segment is fully lit even at low nonzero loads. Use the same
+// fill rule for drawing and scheduling so identical bars need no frames.
+inline float MeterFill(double pct, int segments) {
+    const float fill = static_cast<float>(std::clamp(pct / 100.0, 0.0, 1.0) * segments);
+    return pct > 0.1 ? std::max(1.0f, fill) : fill;
+}
+
+inline bool DampMeter(double& current, double target, float dt, int segments) {
+    if (segments <= 0 || MeterFill(current, segments) == MeterFill(target, segments)) {
+        current = target;
+        return false;
+    }
+    return DampDouble(current, target, 16.0f, dt, 0.08);
+}
+
 inline D2D1_COLOR_F LerpColor(const D2D1_COLOR_F& a, const D2D1_COLOR_F& b, float t) {
     float k = std::clamp(t, 0.0f, 1.0f);
     return D2D1::ColorF(
@@ -94,7 +115,6 @@ struct AnimatedMetrics {
     double igpuPct = 0.0;
     double vramPct = 0.0;
     double ramPct = 0.0;
-    double netLogPct = 0.0;
 
     // Smoothly damped chart vertical ceilings to avoid vertical snap on spikes
     double cpuSparkCeil = 20.0;

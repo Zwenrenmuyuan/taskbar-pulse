@@ -162,7 +162,7 @@ void RenderEngine::DrawWidgetContent(
         }
 
         if (showBars) {
-            DrawSegmentedMeter(rt, c.x, yBar, c.w, barH, dispCpuPct, 10, pal.trackBg, cpuSigCol, brMain, 1.6f);
+            DrawSegmentedMeter(rt, c.x, yBar, c.w, barH, dispCpuPct, anim::kCpuSegments, pal.trackBg, cpuSigCol, brMain, 1.6f);
         }
     }
 
@@ -192,8 +192,8 @@ void RenderEngine::DrawWidgetContent(
                 const auto color = PickSignalColor(snap.igpu.percent, pal.accentCpu, pal);
                 const double pct = snap.igpu.hasUsage && std::nearbyint(snap.igpu.percent) > 0
                     ? (anim.initialized ? anim.igpuPct : snap.igpu.percent) : 0;
-                DrawSegmentedMeter(rt, c.x, yBar, half, barH, dispGpuPct, 5, pal.trackBg, gpuSigCol, brMain, 1.5f);
-                DrawSegmentedMeter(rt, c.x + half + 5, yBar, half, barH, pct, 5, pal.trackBg, color, brMain, 1.5f);
+                DrawSegmentedMeter(rt, c.x, yBar, half, barH, dispGpuPct, anim::kSplitGpuSegments, pal.trackBg, gpuSigCol, brMain, 1.5f);
+                DrawSegmentedMeter(rt, c.x + half + 5, yBar, half, barH, pct, anim::kSplitGpuSegments, pal.trackBg, color, brMain, 1.5f);
             }
         } else {
             brMain->SetColor(snap.gpu.hasUsage ? gpuSigCol : pal.muted);
@@ -216,7 +216,7 @@ void RenderEngine::DrawWidgetContent(
             }
 
             if (showBars) {
-                DrawSegmentedMeter(rt, c.x, yBar, c.w, barH, dispGpuPct, 9,
+                DrawSegmentedMeter(rt, c.x, yBar, c.w, barH, dispGpuPct, anim::kGpuSegments,
                     pal.trackBg, gpuSigCol, brMain, 1.6f);
             }
         }
@@ -261,9 +261,9 @@ void RenderEngine::DrawWidgetContent(
 
         if (showBars) {
             const float halfW = (c.w - 6.0f) * 0.5f;
-            DrawSegmentedMeter(rt, c.x, yBar, halfW, barH, dispVramPct, 7,
+            DrawSegmentedMeter(rt, c.x, yBar, halfW, barH, dispVramPct, anim::kMemorySegments,
                 pal.trackBg, vramSigCol, brMain, 1.6f);
-            DrawSegmentedMeter(rt, c.x + halfW + 6.0f, yBar, halfW, barH, dispRamPct, 7,
+            DrawSegmentedMeter(rt, c.x + halfW + 6.0f, yBar, halfW, barH, dispRamPct, anim::kMemorySegments,
                 pal.trackBg, ramSigCol, brMain, 1.6f);
         }
     }
@@ -336,16 +336,20 @@ bool RenderEngine::RenderWidgetToWindow(
     const GoldQuote& gold,
     const AnimatedMetrics& anim,
     float hoverProgress,
-    float pressProgress) {
+    float pressProgress,
+    bool barsOnly) {
     WidgetDimensions dim = MeasureWidget(cfg);
     float scale = static_cast<float>(dpi) / 96.0f;
     int wPx = std::max(1, static_cast<int>(std::lround(dim.widthDip * scale)));
     int hPx = std::max(1, static_cast<int>(std::lround(dim.heightDip * scale)));
 
     if (UsesDCompWindow(hwnd)) {
+        // All mini bars are in the bottom strip, ending at x=260 + capsule padding.
+        const RECT bars{0, static_cast<LONG>(std::floor((dim.heightDip - 7.0f) * scale)),
+                        static_cast<LONG>(std::ceil(265.0f * scale)), hPx};
         return RenderToDCompSurface(hwnd, wPx, hPx, dpi, [&](ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brMain, ID2D1SolidColorBrush* brAux) {
             DrawWidgetContent(rt, brMain, brAux, dim, cfg, snap, history, gold, anim, hoverProgress, pressProgress);
-        });
+        }, barsOnly ? &bars : nullptr);
     }
 
     if (!EnsureWicTarget(m_widgetTarget, wPx, hPx, dpi)) return false;

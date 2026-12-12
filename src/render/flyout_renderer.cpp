@@ -80,23 +80,52 @@ void RenderEngine::DrawFlyoutContent(
     constexpr float innerH = 364.0f;
     constexpr float cornerR = 14.0f;
 
-    DrawCardShadow(rt, brMain, padX, padTop, innerW, innerH, cornerR, light);
+    // The translucent shell and its seven shadow layers are identical for
+    // every animation frame at a given DPI and theme.
+    auto drawShell = [&](ID2D1RenderTarget* target) {
+        DrawCardShadow(target, brMain, padX, padTop, innerW, innerH, cornerR, light);
+        D2D1_MATRIX_3X2_F base{};
+        target->GetTransform(&base);
+        target->SetTransform(D2D1::Matrix3x2F::Translation(padX, padTop) * base);
+        auto outer = D2D1::RoundedRect(D2D1::RectF(0.5f, 0.5f, innerW - 0.5f, innerH - 0.5f), cornerR, cornerR);
+        brMain->SetColor(pal.flyBg);
+        target->FillRoundedRectangle(&outer, brMain);
+        brMain->SetColor(pal.flyBorder);
+        target->DrawRoundedRectangle(&outer, brMain, 1.0f);
+        brMain->SetColor(pal.flyHighlight);
+        target->DrawLine(D2D1::Point2F(16.0f, 1.5f), D2D1::Point2F(innerW - 16.0f, 1.5f), brMain, 1.0f);
+        target->SetTransform(base);
+    };
 
     D2D1_MATRIX_3X2_F prevTransform{};
     rt->GetTransform(&prevTransform);
+    if (rt == m_d2dDc && (!m_flyoutBackground || m_backgroundDpi != dpi || m_backgroundLight != light)) {
+        m_flyoutBackground.Reset();
+        const auto dim = FlyoutDimensions();
+        auto pixels = D2D1::SizeU(std::lround(dim.widthDip * scale), std::lround(dim.heightDip * scale));
+        Microsoft::WRL::ComPtr<ID2D1BitmapRenderTarget> bg;
+        if (SUCCEEDED(rt->CreateCompatibleRenderTarget(nullptr, &pixels, nullptr,
+                D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE, &bg))) {
+            bg->SetDpi(96, 96);
+            bg->BeginDraw();
+            bg->Clear(D2D1::ColorF(0, 0, 0, 0));
+            bg->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale));
+            drawShell(bg.Get());
+            if (SUCCEEDED(bg->EndDraw()) && SUCCEEDED(bg->GetBitmap(&m_flyoutBackground))) {
+                m_backgroundDpi = dpi;
+                m_backgroundLight = light;
+            }
+        }
+    }
+    if (rt == m_d2dDc && m_flyoutBackground) {
+        rt->SetTransform(D2D1::Matrix3x2F::Translation(prevTransform._31, prevTransform._32));
+        rt->DrawBitmap(m_flyoutBackground.Get(), nullptr, 1, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+    } else {
+        drawShell(rt);
+    }
+
     D2D1_MATRIX_3X2_F panelBase = D2D1::Matrix3x2F::Translation(padX, padTop) * prevTransform;
     rt->SetTransform(panelBase);
-
-    // Outer frosted zinc shell
-    D2D1_ROUNDED_RECT outer = D2D1::RoundedRect(D2D1::RectF(0.5f, 0.5f, innerW - 0.5f, innerH - 0.5f), cornerR, cornerR);
-    brMain->SetColor(pal.flyBg);
-    rt->FillRoundedRectangle(&outer, brMain);
-    brMain->SetColor(pal.flyBorder);
-    rt->DrawRoundedRectangle(&outer, brMain, 1.0f);
-
-    // Crisp top bevel highlight
-    brMain->SetColor(pal.flyHighlight);
-    rt->DrawLine(D2D1::Point2F(16.0f, 1.5f), D2D1::Point2F(innerW - 16.0f, 1.5f), brMain, 1.0f);
 
     const float slide = std::clamp(flyAnim.settingsSlide, 0.0f, 1.0f);
     const float sheetT = std::clamp(flyAnim.sheetOpen, 0.0f, 1.0f);
@@ -400,7 +429,7 @@ void RenderEngine::DrawFlyoutContent(
                 DrawTextFormatted(rt, L"不可用", m_fmtFlyTiny, D2D1::RectF(160.0f, 183.5f, innerW - 16.0f, 199.0f), brAux, false);
                 m_fmtFlyTiny->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
             }
-            DrawSegmentedMeter(rt, 16.0f, 203.0f, innerW - 32.0f, 6.5f, snap.gpu.hasVram ? dispVramPct : 0.0, 24, pal.trackBg, vramSigCol, brMain);
+            DrawSegmentedMeter(rt, 16.0f, 203.0f, innerW - 32.0f, 6.5f, snap.gpu.hasVram ? dispVramPct : 0.0, anim::kOverviewSegments, pal.trackBg, vramSigCol, brMain);
 
         }
         {
@@ -421,7 +450,7 @@ void RenderEngine::DrawFlyoutContent(
             DrawTextFormatted(rt, buf, m_fmtFlyTiny, D2D1::RectF(126.0f, 218.5f, innerW - 16.0f - ramPctW - 8.0f, 234.0f), brAux, true);
             m_fmtFlyTiny->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
 
-            DrawSegmentedMeter(rt, 16.0f, 238.0f, innerW - 32.0f, 6.5f, dispRamPct, 24, pal.trackBg, ramSigCol, brMain);
+            DrawSegmentedMeter(rt, 16.0f, 238.0f, innerW - 32.0f, 6.5f, dispRamPct, anim::kOverviewSegments, pal.trackBg, ramSigCol, brMain);
         }
 
         // Hairline divider
@@ -959,7 +988,8 @@ bool RenderEngine::RenderFlyoutToWindow(
     FlyoutControl hoverCtrl,
     FlyoutControl pressedCtrl,
     int sheetHoverIdx,
-    FlyoutHitMap& outHitMap) {
+    FlyoutHitMap& outHitMap,
+    bool chartsOnly) {
     const WidgetDimensions dim = FlyoutDimensions();
     float scale = static_cast<float>(dpi) / 96.0f;
     int wPx = std::max(1, static_cast<int>(std::lround(dim.widthDip * scale)));
@@ -967,9 +997,13 @@ bool RenderEngine::RenderFlyoutToWindow(
 
     if (UsesDCompWindow(hwnd)) {
         SyncPopupWindowBounds(hwnd, ptScreen, wPx, hPx);
+        // Union of both GPU layouts, CPU and network plots, including the
+        // panel offset, stroke and antialiasing fringe. Repaint underneath too.
+        const RECT charts{static_cast<LONG>(std::floor(211 * scale)), static_cast<LONG>(std::floor(62 * scale)),
+                          static_cast<LONG>(std::ceil(330 * scale)), static_cast<LONG>(std::ceil(325 * scale))};
         return RenderToDCompSurface(hwnd, wPx, hPx, dpi, [&](ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brMain, ID2D1SolidColorBrush* brAux) {
             DrawFlyoutContent(rt, brMain, brAux, dpi, cfg, snap, history, gold, autoStartEnabled, displayOpts, anim, flyAnim, hoverCtrl, pressedCtrl, sheetHoverIdx, outHitMap);
-        });
+        }, chartsOnly && flyAnim.settingsSlide == 0.0f ? &charts : nullptr);
     }
 
     if (!EnsureWicTarget(m_flyoutTarget, wPx, hPx, dpi)) return false;

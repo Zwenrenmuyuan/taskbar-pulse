@@ -30,9 +30,11 @@
 
 运行环境为 **Windows 11 x64**，默认在主显示器显示，支持切换为所有显示器或指定副屏显示。
 
-1. 从仓库的 **GitHub Releases** 直接下载预编译的 `TaskbarMonitor.exe`（每次推送 `main` 会自动更新 `latest` 构建），或按照下方的[从源码构建](#从源码构建)本地编译。
+1. 从仓库的 **GitHub Releases** 下载最新版本的 `TaskbarMonitor.exe`，或按照下方的[从源码构建](#从源码构建)本地编译。
 2. 将 `TaskbarMonitor.exe` 放在任意固定目录，双击运行（首次运行如遇 Windows SmartScreen 提示，点击「更多信息 → 仍要运行」即可）。
 3. 在任务栏查看指标，单击面板打开性能概览，点击右上角齿轮图标或右键打开设置。
+
+推送到 `main` 或在 `main` 手动触发构建，通过测试后会发布独立的 `build-<运行编号>` 版本。编号递增，可能跳号。推送 `v*` 标签时使用该标签发布。每个版本都保留对应的程序和 `SHA256SUMS.txt`，重跑已发布的版本会跳过发布。需要回退时，在 Releases 列表中选择对应版本即可。
 
 项目名称为 TaskbarPulse，当前构建产物使用 `TaskbarMonitor.exe`，配置文件固定保存于 `%USERPROFILE%\.config\taskbar-pulse\config.ini`。
 

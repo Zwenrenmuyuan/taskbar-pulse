@@ -174,12 +174,6 @@ void SensorWorker::Run() {
 
 namespace {
 
-double ComputeNetLogPct(const SystemSnapshot& snap) {
-    double peakBps = std::max(snap.netDownBps, snap.netUpBps);
-    if (peakBps <= 512.0) return 0.0;
-    return std::clamp((std::log10(peakBps / 512.0) / 5.3) * 100.0, 4.0, 100.0);
-}
-
 double ComputeWindowPeak(const HistoryBuffer& history, const std::array<float, HistoryBuffer::kCapacity>& arr) {
     constexpr size_t kWindow = 22;
     size_t n = std::min(history.count, kWindow);
@@ -199,6 +193,10 @@ double ComputeFlyoutNetMax(const HistoryBuffer& history) {
             history.GetOrdered(history.netUp, i))));
     }
     return peak;
+}
+
+bool OverviewVisible(const AppState* app) {
+    return app->flyoutVisible && app->flyoutAnim.settingsSlide < 1.0f;
 }
 
 bool AnyWidgetDragging(const AppState* app) {
@@ -281,7 +279,12 @@ void StepAnimations(AppState* app) {
     app->lastAnimQpc = now;
 
     bool anyMoving = false;
-    bool metricsDirty = false;
+    // Text uses the new snapshot immediately. Between samples, bars and
+    // history charts move independently, and the settings page has neither.
+    const bool overview = OverviewVisible(app);
+    const bool dual = app->snap.HasDualGpu();
+    bool barsMoving = false, metersMoving = false, chartsMoving = false;
+    bool colorsMoving = false, temperatureMoving = false;
 
     const bool light = ResolveEffectiveLightTheme(app->cfg);
     const bool minimal = (app->cfg.style == VisualStyle::Minimal);
@@ -292,7 +295,6 @@ void StepAnimations(AppState* app) {
     const double targetIgpu = app->snap.igpu.hasUsage ? app->snap.igpu.percent : 0.0;
     const double targetVram = app->snap.gpu.hasVram ? app->snap.gpu.vramPercent : 0.0;
     const double targetRam = app->snap.ramPercent;
-    const double targetNetLog = ComputeNetLogPct(app->snap);
     const double targetCpuCeil = ComputeWindowPeak(app->history, app->history.cpu);
     double targetGpuCeil = ComputeWindowPeak(app->history, app->history.gpu);
     if (app->snap.HasDualGpu()) {
@@ -306,24 +308,41 @@ void StepAnimations(AppState* app) {
         app->anim.igpuPct = targetIgpu;
         app->anim.vramPct = targetVram;
         app->anim.ramPct = targetRam;
-        app->anim.netLogPct = targetNetLog;
+    } else {
+        const bool bars = app->cfg.showMiniBars && std::any_of(app->widgets.begin(), app->widgets.end(),
+            [](const WidgetInstance& w) { return w.visible && !w.fullscreenPaused; });
+        const bool split = app->cfg.EffectiveGpuRow(dual) == GpuRowMode::Integrated;
+        barsMoving |= anim::DampMeter(app->anim.cpuPct, targetCpu, dt, bars ? anim::kCpuSegments : 0);
+        const int gpuSegments = split ? anim::kSplitGpuSegments : anim::kGpuSegments;
+        barsMoving |= anim::DampMeter(app->anim.gpuPct, targetGpu, dt,
+            bars && std::nearbyint(targetGpu) > 0 ? gpuSegments : 0);
+        barsMoving |= anim::DampMeter(app->anim.igpuPct, targetIgpu, dt,
+            bars && split && std::nearbyint(targetIgpu) > 0 ? gpuSegments : 0);
+
+        // Shared values must follow the finest visible meter (24 ticks in
+        // the overview, 7 in the widget). Dual GPU rows show VRAM as text.
+        const int miniSegments = bars ? anim::kMemorySegments : 0;
+        const int vramSegments = std::nearbyint(targetVram) > 0 ? miniSegments : 0;
+        const bool vram = anim::DampMeter(app->anim.vramPct, targetVram, dt,
+            overview && !dual ? anim::kOverviewSegments : vramSegments);
+        const bool ram = anim::DampMeter(app->anim.ramPct, targetRam, dt,
+            overview ? anim::kOverviewSegments : miniSegments);
+        metersMoving = ram || (!dual && vram);
+        barsMoving |= bars && (ram || vram);
+    }
+
+    if (!app->anim.initialized || !overview) {
         app->anim.cpuSparkCeil = targetCpuCeil;
         app->anim.gpuSparkCeil = targetGpuCeil;
         app->anim.netFlyoutMax = targetNetMax;
         app->anim.historySlide = 0.0f;
         app->anim.initialized = true;
     } else {
-        metricsDirty |= anim::DampDouble(app->anim.cpuPct, targetCpu, 16.0f, dt, 0.08);
-        metricsDirty |= anim::DampDouble(app->anim.gpuPct, targetGpu, 16.0f, dt, 0.08);
-        metricsDirty |= anim::DampDouble(app->anim.igpuPct, targetIgpu, 16.0f, dt, 0.08);
-        metricsDirty |= anim::DampDouble(app->anim.vramPct, targetVram, 16.0f, dt, 0.08);
-        metricsDirty |= anim::DampDouble(app->anim.ramPct, targetRam, 16.0f, dt, 0.08);
-        metricsDirty |= anim::DampDouble(app->anim.netLogPct, targetNetLog, 17.0f, dt, 0.12);
-        metricsDirty |= anim::DampDouble(app->anim.cpuSparkCeil, targetCpuCeil, 11.0f, dt, 0.15);
-        metricsDirty |= anim::DampDouble(app->anim.gpuSparkCeil, targetGpuCeil, 11.0f, dt, 0.15);
+        chartsMoving |= anim::DampDouble(app->anim.cpuSparkCeil, targetCpuCeil, 11.0f, dt, 0.15);
+        chartsMoving |= anim::DampDouble(app->anim.gpuSparkCeil, targetGpuCeil, 11.0f, dt, 0.15);
         double netEps = std::max(64.0, targetNetMax * 0.005);
-        metricsDirty |= anim::DampDouble(app->anim.netFlyoutMax, targetNetMax, 11.0f, dt, netEps);
-        metricsDirty |= anim::Damp(app->anim.historySlide, 0.0f, 18.0f, dt, 0.004f);
+        chartsMoving |= anim::DampDouble(app->anim.netFlyoutMax, targetNetMax, 11.0f, dt, netEps);
+        chartsMoving |= anim::Damp(app->anim.historySlide, 0.0f, 18.0f, dt, 0.004f);
     }
 
     const D2D1_COLOR_F targetCpuCol = PickLoadColor(app->snap.cpuPercent, pal);
@@ -354,18 +373,18 @@ void StepAnimations(AppState* app) {
         app->anim.lastMinimalStyle = minimal;
         app->anim.colorsInitialized = true;
     } else {
-        metricsDirty |= anim::DampColor(app->anim.cpuCol, targetCpuCol, 18.0f, dt);
-        metricsDirty |= anim::DampColor(app->anim.gpuCol, targetGpuCol, 18.0f, dt);
-        metricsDirty |= anim::DampColor(app->anim.vramCol, targetVramCol, 18.0f, dt);
-        metricsDirty |= anim::DampColor(app->anim.ramCol, targetRamCol, 18.0f, dt);
-        metricsDirty |= anim::DampColor(app->anim.cpuTempCol, targetCpuTempCol, 18.0f, dt);
-        metricsDirty |= anim::DampColor(app->anim.gpuTempCol, targetGpuTempCol, 18.0f, dt);
-        metricsDirty |= anim::DampColor(app->anim.cpuSignalCol, targetCpuSigCol, 18.0f, dt);
-        metricsDirty |= anim::DampColor(app->anim.gpuSignalCol, targetGpuSigCol, 18.0f, dt);
-        metricsDirty |= anim::DampColor(app->anim.vramSignalCol, targetVramSigCol, 18.0f, dt);
-        metricsDirty |= anim::DampColor(app->anim.ramSignalCol, targetRamSigCol, 18.0f, dt);
+        colorsMoving |= anim::DampColor(app->anim.cpuCol, targetCpuCol, 18.0f, dt);
+        colorsMoving |= anim::DampColor(app->anim.gpuCol, targetGpuCol, 18.0f, dt);
+        colorsMoving |= anim::DampColor(app->anim.vramCol, targetVramCol, 18.0f, dt);
+        colorsMoving |= anim::DampColor(app->anim.ramCol, targetRamCol, 18.0f, dt);
+        temperatureMoving |= anim::DampColor(app->anim.cpuTempCol, targetCpuTempCol, 18.0f, dt);
+        temperatureMoving |= anim::DampColor(app->anim.gpuTempCol, targetGpuTempCol, 18.0f, dt);
+        colorsMoving |= anim::DampColor(app->anim.cpuSignalCol, targetCpuSigCol, 18.0f, dt);
+        colorsMoving |= anim::DampColor(app->anim.gpuSignalCol, targetGpuSigCol, 18.0f, dt);
+        colorsMoving |= anim::DampColor(app->anim.vramSignalCol, targetVramSigCol, 18.0f, dt);
+        colorsMoving |= anim::DampColor(app->anim.ramSignalCol, targetRamSigCol, 18.0f, dt);
     }
-    anyMoving |= metricsDirty;
+    anyMoving |= barsMoving || (overview && (metersMoving || chartsMoving)) || colorsMoving || temperatureMoving;
 
     // Taskbar widgets
     for (auto& w : app->widgets) {
@@ -374,10 +393,8 @@ void StepAnimations(AppState* app) {
             w.pressProgress = w.pressed ? 1.0f : 0.0f;
             continue;
         }
-        bool wDirty = metricsDirty;
         bool hpMoving = anim::Damp(w.hoverProgress, w.hovered ? 1.0f : 0.0f, 36.0f, dt);
         bool ppMoving = anim::Damp(w.pressProgress, w.pressed ? 1.0f : 0.0f, 55.0f, dt);
-        wDirty |= hpMoving || ppMoving;
         anyMoving |= hpMoving || ppMoving;
 
         if (!w.draggingOffset && w.hasAnimX) {
@@ -390,20 +407,19 @@ void StepAnimations(AppState* app) {
             }
         }
 
-        if (wDirty) {
-            RenderWidget(app, w);
-        }
+        const bool full = colorsMoving || temperatureMoving || hpMoving || ppMoving;
+        if (full || barsMoving) RenderWidget(app, w, !full);
     }
 
     // Flyout
     if (app->flyoutVisible) {
-        bool fDirty = metricsDirty;
         bool fAnimMoving = false;
         AdvanceFlyoutAnim(app, dt, fAnimMoving);
-        fDirty |= fAnimMoving;
         anyMoving |= fAnimMoving;
-        if (fDirty) {
+        if (fAnimMoving || (overview && (colorsMoving || metersMoving))) {
             RenderAndPositionFlyout(app);
+        } else if (overview && chartsMoving) {
+            RenderAndPositionFlyout(app, true);
         }
     }
 
@@ -460,8 +476,10 @@ LRESULT CALLBACK HostWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
     switch (msg) {
         case kMsgSensorData: {
             bool hadPrev = (app->lastSensorSeq > 0);
+            const bool wasDual = app->snap.HasDualGpu();
             if (app->sensorWorker.FetchLatest(app->snap, app->history, app->lastSensorSeq)) {
-                if (hadPrev && app->history.count >= 2) {
+                const bool overview = OverviewVisible(app);
+                if (hadPrev && app->history.count >= 2 && overview) {
                     app->anim.historySlide = 1.0f;
                 }
                 bool anyActive = false;
@@ -474,7 +492,8 @@ LRESULT CALLBACK HostWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 if (anyActive || app->widgets.empty()) {
                     UpdateTrayIcon(app, false);
                 }
-                if (app->flyoutVisible) {
+                // The GPU option list is the only sensor-dependent part of Settings.
+                if (overview || (app->flyoutVisible && wasDual != app->snap.HasDualGpu())) {
                     RenderAndPositionFlyout(app);
                 }
                 if (anyActive || app->flyoutVisible) {

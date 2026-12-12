@@ -49,7 +49,7 @@ const WidgetInstance* FindPreferredWidget(const AppState* app, HWND preferredHwn
     return nullptr;
 }
 
-void RenderWidget(AppState* app, WidgetInstance& w) {
+void RenderWidget(AppState* app, WidgetInstance& w, bool barsOnly) {
     if (!w.hwnd || !w.visible || !w.lastPlacement.shouldShow) return;
     app->renderer.RenderWidgetToWindow(
         w.hwnd,
@@ -61,7 +61,8 @@ void RenderWidget(AppState* app, WidgetInstance& w) {
         app->goldPrice.Snapshot(),
         app->anim,
         w.hoverProgress,
-        w.pressProgress);
+        w.pressProgress,
+        barsOnly);
 }
 
 void DestroyAllWidgets(AppState* app) {

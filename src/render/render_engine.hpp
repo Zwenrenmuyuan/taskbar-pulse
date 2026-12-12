@@ -14,11 +14,13 @@
 #include <dxgi1_2.h>
 #include <dwrite.h>
 #include <wincodec.h>
+#include <wrl/client.h>
 
 #include "core/config.hpp"
 #include "collectors/gold_price.hpp"
 #include "collectors/sensors.hpp"
 #include "render/animator.hpp"
+#include <array>
 #include <vector>
 
 enum class MenuCheckStyle {
@@ -87,7 +89,8 @@ public:
         const GoldQuote& gold,
         const AnimatedMetrics& anim,
         float hoverProgress,
-        float pressProgress);
+        float pressProgress,
+        bool barsOnly = false);
 
     bool RenderFlyoutToWindow(
         HWND hwnd,
@@ -104,7 +107,8 @@ public:
         FlyoutControl hoverCtrl,
         FlyoutControl pressedCtrl,
         int sheetHoverIdx,
-        FlyoutHitMap& outHitMap);
+        FlyoutHitMap& outHitMap,
+        bool chartsOnly = false);
 
     static WidgetDimensions FlyoutDimensions() { return { 352.0f, 384.0f }; }
     static constexpr float MenuPadX() { return 8.0f; }
@@ -129,6 +133,7 @@ public:
     bool AnimateWindowVisual(HWND hwnd, UINT dpi, const PopupMotionSpec& spec);
     bool ResetWindowVisual(HWND hwnd);
     void ResetWidgetTarget(HWND hwnd = nullptr);
+    void ReleaseFlyoutResources();
     float MeasureMenuLabelWidth(const wchar_t* text) const;
 
     IWICBitmap* WidgetBitmap() const { return m_widgetTarget.bitmap; }
@@ -170,7 +175,8 @@ private:
     void SyncPopupWindowBounds(HWND hwnd, POINT ptScreen, int widthPx, int heightPx);
 
     template <typename DrawFn>
-    bool RenderToDCompSurface(HWND hwnd, int widthPx, int heightPx, UINT dpi, DrawFn&& drawFn);
+    bool RenderToDCompSurface(HWND hwnd, int widthPx, int heightPx, UINT dpi, DrawFn&& drawFn,
+        const RECT* dirty = nullptr);
 
     void DrawWidgetContent(
         ID2D1RenderTarget* rt,
@@ -225,7 +231,24 @@ private:
     float MeasureTextWidth(
         const wchar_t* text,
         IDWriteTextFormat* fmt,
-        bool tabularFigures) const;
+        bool tabularFigures);
+
+    struct TextLayout {
+        std::wstring text;
+        IDWriteTextFormat* format = nullptr;
+        float width = 0, height = 0;
+        DWRITE_TEXT_ALIGNMENT alignment{};
+        bool tabular = false, trim = false;
+        Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+    };
+    IDWriteTextLayout* GetLayout(const wchar_t* text, IDWriteTextFormat* fmt,
+        float width, float height, bool tabular, bool trim);
+    // Bounded even when the numeric readouts change on every sample.
+    std::array<TextLayout, 128> m_layouts{};
+    size_t m_nextLayout = 0;
+    Microsoft::WRL::ComPtr<ID2D1Bitmap> m_flyoutBackground;
+    UINT m_backgroundDpi = 0;
+    bool m_backgroundLight = false;
 
     ID2D1Factory1* m_d2dFactory = nullptr;
     IDWriteFactory* m_dwFactory = nullptr;
@@ -265,8 +288,14 @@ private:
 };
 
 template <typename DrawFn>
-bool RenderEngine::RenderToDCompSurface(HWND hwnd, int widthPx, int heightPx, UINT dpi, DrawFn&& drawFn) {
+bool RenderEngine::RenderToDCompSurface(HWND hwnd, int widthPx, int heightPx, UINT dpi, DrawFn&& drawFn,
+    const RECT* dirty) {
     for (int attempt = 0; attempt < 2; ++attempt) {
+        // The first draw after creation, resize or device loss must cover the whole surface.
+        if (dirty) {
+            auto* prev = FindDCompEntry(hwnd);
+            if (!prev || !prev->surface || prev->width != widthPx || prev->height != heightPx) dirty = nullptr;
+        }
         DCompTargetEntry* entry = EnsureDCompSurface(hwnd, widthPx, heightPx);
         if (!entry || !entry->surface || !m_dcompBrMain || !m_dcompBrAux) {
             ResetDCompDevice();
@@ -275,7 +304,7 @@ bool RenderEngine::RenderToDCompSurface(HWND hwnd, int widthPx, int heightPx, UI
 
         IDXGISurface* dxgiSurf = nullptr;
         POINT offset{};
-        HRESULT hr = entry->surface->BeginDraw(nullptr, IID_PPV_ARGS(&dxgiSurf), &offset);
+        HRESULT hr = entry->surface->BeginDraw(dirty, IID_PPV_ARGS(&dxgiSurf), &offset);
         if (FAILED(hr) || !dxgiSurf) {
             if (dxgiSurf) dxgiSurf->Release();
             ResetDCompDevice();
@@ -305,13 +334,15 @@ bool RenderEngine::RenderToDCompSurface(HWND hwnd, int widthPx, int heightPx, UI
         m_d2dDc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
 
         const float scale = static_cast<float>(dpi ? dpi : 96u) / 96.0f;
-        const float pxX = static_cast<float>(offset.x);
-        const float pxY = static_cast<float>(offset.y);
+        const RECT area = dirty ? *dirty : RECT{0, 0, widthPx, heightPx};
+        // BeginDraw returns the atlas location of the update's top-left pixel.
+        const float pxX = static_cast<float>(offset.x - area.left);
+        const float pxY = static_cast<float>(offset.y - area.top);
 
         m_d2dDc->BeginDraw();
         m_d2dDc->SetTransform(D2D1::Matrix3x2F::Identity());
         m_d2dDc->PushAxisAlignedClip(
-            D2D1::RectF(pxX, pxY, pxX + static_cast<float>(widthPx), pxY + static_cast<float>(heightPx)),
+            D2D1::RectF(pxX + area.left, pxY + area.top, pxX + area.right, pxY + area.bottom),
             D2D1_ANTIALIAS_MODE_ALIASED);
         m_d2dDc->Clear(D2D1::ColorF(0, 0, 0, 0));
         m_d2dDc->SetTransform(

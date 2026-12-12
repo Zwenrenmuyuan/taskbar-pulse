@@ -47,6 +47,24 @@ int main() {
     assert(!colMoving);
     assert(cur.r == c1.r && cur.g == c1.g && cur.b == c1.b && cur.a == c1.a);
 
-    std::puts("PASS: animator damping, frame-rate independence, and color interpolation");
+    // 5. Skip invisible changes, but keep the original fill and timing across segment boundaries.
+    double load = 2.0;
+    assert(!anim::DampMeter(load, 9.5, 1.f / 60, 10) && load == 9.5);
+    assert(anim::MeterFill(load, 10) == 1.0f);
+    assert(anim::DampMeter(load, 17, 1.f / 60, 10) && load > 9.5 && load < 17);
+    assert(!anim::DampMeter(load, 42, 1.f / 60, 0) && load == 42);
+    assert(anim::MeterFill(0, 5) == 0.0f && anim::MeterFill(0.2, 5) == 1.0f);
+    assert(anim::MeterFill(100, 24) == 24.0f);
+    for (int segments : {5, 7, 9, 10, 24}) {
+        for (int sample = 0; sample <= 1000; ++sample) {
+            double percent = sample / 10.0;
+            float raw = static_cast<float>(percent / 100.0 * segments);
+            for (int i = 0; i < segments; ++i) {
+                float expected = i == 0 && percent > 0.1 ? 1.0f : std::clamp(raw - i, 0.0f, 1.0f);
+                assert(std::clamp(anim::MeterFill(percent, segments) - i, 0.0f, 1.0f) == expected);
+            }
+        }
+    }
+    std::puts("PASS: animator damping, frame-rate independence, color and segmented meters");
     return 0;
 }
