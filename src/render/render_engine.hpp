@@ -232,6 +232,7 @@ private:
     IWICImagingFactory* m_wicFactory = nullptr;
     IDWriteTypography* m_tabularTypo = nullptr;
     ID2D1StrokeStyle* m_roundStroke = nullptr;
+    ID2D1PathGeometry* m_goldFaces[5]{};
 
     IDWriteTextFormat* m_fmtLabel = nullptr;
     IDWriteTextFormat* m_fmtValue = nullptr;

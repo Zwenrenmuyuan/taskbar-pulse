@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <string>
 #include "collectors/sensors.hpp"
+#include "collectors/network_traffic.hpp"
 
 class NetRamSensor {
 public:
@@ -26,8 +27,7 @@ public:
 
 private:
     bool m_hasPrevNet = false;
-    uint64_t m_prevInOctets = 0;
-    uint64_t m_prevOutOctets = 0;
+    NetworkTraffic m_traffic;
     uint64_t m_sessionInBytes = 0;
     uint64_t m_sessionOutBytes = 0;
     LARGE_INTEGER m_prevNetQpc{};

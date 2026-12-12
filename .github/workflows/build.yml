@@ -98,6 +98,11 @@ jobs:
           .\build\config_test.exe
           if ($LASTEXITCODE -ne 0) { throw "config_test failed" }
 
+          clang++ -std=c++20 -O2 -Wall -Wextra -Isrc tests/network_traffic_test.cpp -o build/network_traffic_test.exe
+          if ($LASTEXITCODE -ne 0) { throw "network_traffic_test build failed" }
+          .\build\network_traffic_test.exe
+          if ($LASTEXITCODE -ne 0) { throw "network_traffic_test failed" }
+
       - name: Generate SHA256 checksum
         run: |
           $ErrorActionPreference = "Stop"

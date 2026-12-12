@@ -27,12 +27,21 @@ enum class DisplayTargetMode : int {
     Specific = 2,
 };
 
+enum class GpuRowMode : int {
+    Temperature = 0,
+    Hidden = 1,
+    Integrated = 2,
+};
+
 struct AppConfig {
     VisualStyle style = VisualStyle::Minimal;
     ThemeMode theme = ThemeMode::Auto;
     bool showMiniBars = true;
     Row2Col1Mode row2Col1 = Row2Col1Mode::CpuTemp;
-    bool showGpuTemp = true;
+    GpuRowMode gpuRow = GpuRowMode::Integrated;
+    GpuRowMode EffectiveGpuRow(bool dual) const {
+        return !dual && gpuRow == GpuRowMode::Integrated ? GpuRowMode::Temperature : gpuRow;
+    }
     bool showGoldPrice = true;
     int refreshMs = 1000;
     int offsetXDip = 0;

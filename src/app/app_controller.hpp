@@ -52,6 +52,7 @@ inline constexpr UINT kSubTheme = 9002;
 inline constexpr UINT kSubRow2 = 9003;
 inline constexpr UINT kSubRate = 9004;
 inline constexpr UINT kSubDisplay = 9005;
+inline constexpr UINT kSubGpuRow = 9006;
 
 class VsyncPacer {
 public:

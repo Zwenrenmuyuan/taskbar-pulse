@@ -13,8 +13,10 @@
 #define IDM_ROW2_MEM_PCT      2031
 #define IDM_ROW2_HIDE         2032
 #define IDM_ROW2_CPU_TEMP     2033
-#define IDM_TOGGLE_GPUTEMP    2040
+#define IDM_GPU_TEMP          2040
+#define IDM_GPU_INTEGRATED    2041
 #define IDM_TOGGLE_GOLD       2042
+#define IDM_GPU_HIDE          2043
 #define IDM_RATE_500          2050
 #define IDM_RATE_1000         2051
 #define IDM_RATE_2000         2052

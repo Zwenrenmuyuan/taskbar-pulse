@@ -1,6 +1,7 @@
 #include "render/draw_primitives.hpp"
 #include "render/animator.hpp"
 #include <cmath>
+#include <initializer_list>
 
 void DrawVectorArrow(ID2D1RenderTarget* rt, ID2D1StrokeStyle* roundStroke, float cx, float cy, bool up, ID2D1Brush* brush) {
     float halfH = 3.4f;
@@ -165,24 +166,50 @@ void DrawGpuIcon(ID2D1RenderTarget* rt, ID2D1StrokeStyle* roundStroke, float cx,
     rt->DrawLine(D2D1::Point2F(cx + 4.0f * s, cy - 1.2f * s), D2D1::Point2F(cx + 4.0f * s, cy + 1.2f * s), brush, fw, roundStroke);
 }
 
-void DrawGoldIcon(ID2D1RenderTarget* rt, ID2D1StrokeStyle* roundStroke, float cx, float cy, ID2D1Brush* brush, float scale) {
-    if (!rt || !brush) return;
-    const float s = std::max(0.5f, scale);
-    const float sw = std::max(1.05f, 1.2f * s);
-    const float topY = cy - 0.8f * s;
-    const float botY = cy + 3.5f * s;
-    const float topHalf = 2.4f * s;
-    const float botHalf = 4.4f * s;
-    // Trapezoid gold ingot silhouette (zero PathGeometry allocation)
-    rt->DrawLine(D2D1::Point2F(cx - topHalf, topY), D2D1::Point2F(cx + topHalf, topY), brush, sw, roundStroke);
-    rt->DrawLine(D2D1::Point2F(cx + topHalf, topY), D2D1::Point2F(cx + botHalf, botY), brush, sw, roundStroke);
-    rt->DrawLine(D2D1::Point2F(cx + botHalf, botY), D2D1::Point2F(cx - botHalf, botY), brush, sw, roundStroke);
-    rt->DrawLine(D2D1::Point2F(cx - botHalf, botY), D2D1::Point2F(cx - topHalf, topY), brush, sw, roundStroke);
-    // Subtle 3-ray luster glint above ingot
-    const float gw = std::max(0.95f, 1.05f * s);
-    rt->DrawLine(D2D1::Point2F(cx, cy - 4.4f * s), D2D1::Point2F(cx, cy - 2.7f * s), brush, gw, roundStroke);
-    rt->DrawLine(D2D1::Point2F(cx - 2.6f * s, cy - 3.6f * s), D2D1::Point2F(cx - 1.6f * s, cy - 2.5f * s), brush, gw, roundStroke);
-    rt->DrawLine(D2D1::Point2F(cx + 2.6f * s, cy - 3.6f * s), D2D1::Point2F(cx + 1.6f * s, cy - 2.5f * s), brush, gw, roundStroke);
+// Three ingots, each layer batched into one device-independent path.
+// The 32-unit design is drawn at 14 DIP; no path allocation on animation frames.
+void CreateGoldIcon(ID2D1Factory* factory, ID2D1PathGeometry* (&faces)[5]) {
+    constexpr D2D1_POINT_2F centers[] = {{0, -5.25f}, {-8, 6}, {8, 6}};
+    auto face = [&](int index, std::initializer_list<D2D1_POINT_2F> vertices) {
+        auto& geometry = faces[index];
+        ID2D1GeometrySink* sink = nullptr;
+        if (FAILED(factory->CreatePathGeometry(&geometry))) return;
+        if (FAILED(geometry->Open(&sink))) {
+            SafeRelease(geometry);
+            return;
+        }
+        for (auto center : centers) {
+            for (auto it = vertices.begin(); it != vertices.end(); ++it) {
+                auto point = D2D1::Point2F(center.x + it->x, center.y + it->y);
+                if (it == vertices.begin()) sink->BeginFigure(point, D2D1_FIGURE_BEGIN_FILLED);
+                else sink->AddLine(point);
+            }
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        }
+        if (FAILED(sink->Close())) SafeRelease(geometry);
+        sink->Release();
+    };
+    face(0, {{-7, 4}, {-4.9f, -2.6f}, {-2, -5}, {4.9f, -5}, {7, 1.6f}, {4.2f, 4.5f}, {-6.6f, 4.5f}});
+    face(1, {{-7, 4}, {-4.9f, -2.6f}, {2.1f, -2.6f}, {4.2f, 4.2f}, {3.9f, 4.5f}, {-6.6f, 4.5f}});
+    face(2, {{-4.9f, -2.6f}, {-2, -5}, {4.9f, -5}, {2.1f, -2.2f}, {-4.95f, -2.2f}});
+    face(3, {{-4.9f, -2.6f}, {2.1f, -2.6f}, {2.35f, -1.8f}, {-5.15f, -1.8f}});
+    face(4, {{-6.3f, 3.6f}, {-4.6f, -1.8f}, {1.8f, -1.8f}, {-1.6f, 3.6f}});
+}
+
+void DrawGoldIcon(ID2D1RenderTarget* rt, ID2D1PathGeometry* const (&faces)[5], float cx, float cy,
+                  ID2D1SolidColorBrush* brush, bool available) {
+    constexpr unsigned colors[] = {0x995308, 0xEB9D10, 0xFFDB5C, 0xFFF0A0, 0xF9B425};
+    D2D1_MATRIX_3X2_F previous;
+    rt->GetTransform(&previous);
+    rt->SetTransform(D2D1::Matrix3x2F::Scale(14.f / 32, 14.f / 32) *
+                     D2D1::Matrix3x2F::Translation(cx, cy) * previous);
+    for (size_t i = 0; i < std::size(colors); ++i) {
+        if (!faces[i]) continue;
+        if (available) brush->SetColor(D2D1::ColorF(colors[i]));
+        rt->FillGeometry(faces[i], brush);
+        if (!available) break;
+    }
+    rt->SetTransform(previous);
 }
 
 void DrawNetIcon(ID2D1RenderTarget* rt, ID2D1StrokeStyle* roundStroke, float cx, float cy, ID2D1Brush* brush) {

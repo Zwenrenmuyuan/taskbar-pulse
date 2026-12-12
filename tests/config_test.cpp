@@ -40,7 +40,8 @@ int main() {
     assert(def.theme == ThemeMode::Auto);
     assert(def.showMiniBars == true);
     assert(def.row2Col1 == Row2Col1Mode::CpuTemp);
-    assert(def.showGpuTemp == true);
+    assert(def.EffectiveGpuRow(true) == GpuRowMode::Integrated);
+    assert(def.EffectiveGpuRow(false) == GpuRowMode::Temperature);
     assert(def.showGoldPrice == true);
     assert(def.refreshMs == 1000);
     assert(def.offsetXDip == 0);
@@ -54,7 +55,7 @@ int main() {
     custom.theme = ThemeMode::Dark;
     custom.showMiniBars = false;
     custom.row2Col1 = Row2Col1Mode::MemPct;
-    custom.showGpuTemp = false;
+    custom.gpuRow = GpuRowMode::Temperature;
     custom.showGoldPrice = false;
     custom.refreshMs = 500;
     custom.offsetXDip = -240;
@@ -70,13 +71,20 @@ int main() {
     assert(loaded.theme == ThemeMode::Dark);
     assert(loaded.showMiniBars == false);
     assert(loaded.row2Col1 == Row2Col1Mode::MemPct);
-    assert(loaded.showGpuTemp == false);
+    assert(loaded.EffectiveGpuRow(true) == GpuRowMode::Temperature);
     assert(loaded.showGoldPrice == false);
     assert(loaded.refreshMs == 500);
     assert(loaded.offsetXDip == -240);
     assert(loaded.displayMode == DisplayTargetMode::Specific);
     assert(loaded.displayDevice == L"\\\\.\\DISPLAY2");
     assert(GetMonitorOffsetDip(loaded, false, L"\\\\.\\DISPLAY2") == 128);
+
+    // An old config that disabled the GPU second line keeps it hidden.
+    assert(WritePrivateProfileStringW(L"General", L"GpuRowMode", nullptr, resolved.c_str()));
+    assert(WritePrivateProfileStringW(L"General", L"ShowGpuTemp", L"0", resolved.c_str()));
+    assert(LoadConfigFromPath(resolved).gpuRow == GpuRowMode::Hidden);
+    assert(WritePrivateProfileStringW(L"General", L"ShowGpuTemp", L"1", resolved.c_str()));
+    assert(LoadConfigFromPath(resolved).gpuRow == GpuRowMode::Integrated);
 
     // Restore USERPROFILE and clean up temp dir
     SetEnvironmentVariableW(L"USERPROFILE", hadPrevProfile ? prevProfile.c_str() : nullptr);

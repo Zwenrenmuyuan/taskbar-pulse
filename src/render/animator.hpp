@@ -91,6 +91,7 @@ struct AnimatedMetrics {
 
     double cpuPct = 0.0;
     double gpuPct = 0.0;
+    double igpuPct = 0.0;
     double vramPct = 0.0;
     double ramPct = 0.0;
     double netLogPct = 0.0;
@@ -140,18 +141,20 @@ enum class FlyoutControl : int {
     SegDisp2 = 16,
     SegDisp3 = 17,
     ToggleMiniBars = 18,
-    ToggleGpuTemp = 19,
+    SegGpuTemp = 19,
     ToggleGold = 20,
     ToggleAutoStart = 21,
     BtnResetPos = 22,
     BtnExit = 23,
     SheetCloseBtn = 24,
-    Count = 25,
+    SegGpuIntegrated = 25,
+    SegGpuHide = 26,
+    Count = 27,
 };
 
 struct FlyoutHitMap {
     RECT controls[static_cast<int>(FlyoutControl::Count)]{};
-    RECT overviewRows[4]{}; // CPU, GPU, Mem, Net
+    RECT overviewRows[5]{}; // CPU, GPU, Mem, Net, optional integrated GPU
     RECT sheetCard{};
     RECT sheetListViewport{};
     std::vector<RECT> sheetItemRects;
@@ -167,14 +170,14 @@ struct FlyoutAnimState {
     float sheetScrollY = 0.0f;
 
     // Smooth hover wash for B1 overview rows (CPU, GPU, Mem, Net)
-    float rowHover[4]{};
+    float rowHover[5]{};
 
     // Smooth hover & press for interactive buttons/pills
     float ctrlHover[static_cast<int>(FlyoutControl::Count)]{};
     float ctrlPress[static_cast<int>(FlyoutControl::Count)]{};
 
-    // Smooth toggle switch thumb glide (MiniBars, GpuTemp, Gold, AutoStart)
-    float togglePos[4]{};
+    // Smooth toggle switch thumb glide (MiniBars, Gold, AutoStart)
+    float togglePos[3]{};
     bool togglesInitialized = false;
 };
 

@@ -28,7 +28,7 @@ FlyoutControl HitTestFlyoutControl(const FlyoutHitMap& map, POINT pt) {
 }
 
 int HitTestFlyoutRow(const FlyoutHitMap& map, POINT pt) {
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < static_cast<int>(std::size(map.overviewRows)); ++i) {
         if (!IsRectEmpty(&map.overviewRows[i]) && PtInRect(&map.overviewRows[i], pt)) {
             return i;
         }
@@ -412,9 +412,8 @@ void ShowFlyout(AppState* app, HWND anchorWidget) {
     app->flyoutPressedCtrl = FlyoutControl::None;
     app->flyoutAnim = {};
     app->flyoutAnim.togglePos[0] = app->cfg.showMiniBars ? 1.0f : 0.0f;
-    app->flyoutAnim.togglePos[1] = app->cfg.showGpuTemp ? 1.0f : 0.0f;
-    app->flyoutAnim.togglePos[2] = app->cfg.showGoldPrice ? 1.0f : 0.0f;
-    app->flyoutAnim.togglePos[3] = app->autoStartCached ? 1.0f : 0.0f;
+    app->flyoutAnim.togglePos[1] = app->cfg.showGoldPrice ? 1.0f : 0.0f;
+    app->flyoutAnim.togglePos[2] = app->autoStartCached ? 1.0f : 0.0f;
     app->flyoutAnim.togglesInitialized = true;
 
     RenderAndPositionFlyout(app);
@@ -671,8 +670,14 @@ LRESULT CALLBACK FlyoutWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
                     ExecuteMenuCommand(app, IDM_TOGGLE_BARS);
                     KickInteractiveAnimation(app, hwnd);
                     break;
-                case FlyoutControl::ToggleGpuTemp:
-                    ExecuteMenuCommand(app, IDM_TOGGLE_GPUTEMP);
+                case FlyoutControl::SegGpuIntegrated:
+                    ExecuteMenuCommand(app, IDM_GPU_INTEGRATED);
+                    break;
+                case FlyoutControl::SegGpuHide:
+                    ExecuteMenuCommand(app, IDM_GPU_HIDE);
+                    break;
+                case FlyoutControl::SegGpuTemp:
+                    ExecuteMenuCommand(app, IDM_GPU_TEMP);
                     KickInteractiveAnimation(app, hwnd);
                     break;
                 case FlyoutControl::ToggleGold:

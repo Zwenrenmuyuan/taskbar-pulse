@@ -49,8 +49,7 @@ void NetRamSensor::PollNet(SystemSnapshot& out) {
         return;
     }
 
-    uint64_t totalIn = 0;
-    uint64_t totalOut = 0;
+    NetworkTraffic::Counters current;
     uint64_t bestTraffic = 0;
     std::wstring bestNic;
 
@@ -61,8 +60,7 @@ void NetRamSensor::PollNet(SystemSnapshot& out) {
             row.Type != IF_TYPE_TUNNEL &&
             row.InterfaceAndOperStatusFlags.HardwareInterface &&
             !row.InterfaceAndOperStatusFlags.FilterInterface) {
-            totalIn += row.InOctets;
-            totalOut += row.OutOctets;
+            current.emplace(row.InterfaceLuid.Value, Traffic{row.InOctets, row.OutOctets});
             uint64_t sum = row.InOctets + row.OutOctets;
             if (bestNic.empty() || sum > bestTraffic) {
                 bestTraffic = sum;
@@ -75,19 +73,16 @@ void NetRamSensor::PollNet(SystemSnapshot& out) {
     if (!bestNic.empty()) m_lastNicName = bestNic;
     out.nicName = m_lastNicName;
 
+    const Traffic delta = m_traffic.Update(std::move(current));
+    m_sessionInBytes += delta.received;
+    m_sessionOutBytes += delta.sent;
     if (m_hasPrevNet && m_qpcFreq.QuadPart > 0) {
         double dt = static_cast<double>(now.QuadPart - m_prevNetQpc.QuadPart) / static_cast<double>(m_qpcFreq.QuadPart);
-        if (dt > 0.05 && totalIn >= m_prevInOctets && totalOut >= m_prevOutOctets) {
-            uint64_t dIn = totalIn - m_prevInOctets;
-            uint64_t dOut = totalOut - m_prevOutOctets;
-            out.netDownBps = static_cast<double>(dIn) / dt;
-            out.netUpBps = static_cast<double>(dOut) / dt;
-            m_sessionInBytes += dIn;
-            m_sessionOutBytes += dOut;
+        if (dt > 0.05) {
+            out.netDownBps = static_cast<double>(delta.received) / dt;
+            out.netUpBps = static_cast<double>(delta.sent) / dt;
         }
     }
-    m_prevInOctets = totalIn;
-    m_prevOutOctets = totalOut;
     m_prevNetQpc = now;
     m_hasPrevNet = true;
 

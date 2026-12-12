@@ -27,7 +27,9 @@ void DrawToggleSwitch(ID2D1RenderTarget* rt, float x, float y, float w, float h,
 
 void DrawCpuIcon(ID2D1RenderTarget* rt, ID2D1StrokeStyle* roundStroke, float cx, float cy, ID2D1Brush* brush, float scale = 1.0f);
 void DrawGpuIcon(ID2D1RenderTarget* rt, ID2D1StrokeStyle* roundStroke, float cx, float cy, ID2D1Brush* brush, float scale = 1.0f);
-void DrawGoldIcon(ID2D1RenderTarget* rt, ID2D1StrokeStyle* roundStroke, float cx, float cy, ID2D1Brush* brush, float scale = 1.0f);
+void CreateGoldIcon(ID2D1Factory* factory, ID2D1PathGeometry* (&faces)[5]);
+void DrawGoldIcon(ID2D1RenderTarget* rt, ID2D1PathGeometry* const (&faces)[5], float cx, float cy,
+    ID2D1SolidColorBrush* brush, bool available);
 void DrawNetIcon(ID2D1RenderTarget* rt, ID2D1StrokeStyle* roundStroke, float cx, float cy, ID2D1Brush* brush);
 void DrawGearIcon(ID2D1RenderTarget* rt, ID2D1StrokeStyle* roundStroke, float cx, float cy, ID2D1Brush* brush);
 void DrawBackChevronIcon(ID2D1RenderTarget* rt, ID2D1StrokeStyle* roundStroke, float cx, float cy, ID2D1Brush* brush);

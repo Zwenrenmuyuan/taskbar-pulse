@@ -10,7 +10,8 @@
 namespace {
 
 std::wstring ShortenGpuName(const std::wstring& full) {
-    if (full.empty()) return L"集成显卡";
+    if (full.empty()) return L"GPU";
+    if (full == L"AMD Radeon(TM) Graphics") return L"AMD Radeon";
     std::wstring s = full;
     const wchar_t* prefixes[] = {
         L"NVIDIA GeForce ",
@@ -210,25 +211,38 @@ void RenderEngine::DrawFlyoutContent(
             DrawTextFormatted(rt, tbuf, m_fmtFlyBadge, D2D1::RectF(x, py - 0.5f, x + pw, py + ph), brMain, true);
         };
 
-        const double dispVramPct = anim.initialized ? anim.vramPct : (snap.hasVram ? snap.vramPercent : 0.0);
+        const double dispVramPct = anim.initialized ? anim.vramPct : (snap.gpu.hasVram ? snap.gpu.vramPercent : 0.0);
         const double dispRamPct = anim.initialized ? anim.ramPct : snap.ramPercent;
         const float slideOffset = anim.historySlide;
 
         wchar_t buf[64]{};
 
+        auto drawModel = [&](const wchar_t* label, std::wstring model, float y, bool hasTemp, double temp) {
+            brAux->SetColor(pal.label);
+            DrawTextFormatted(rt, label, m_fmtFlyCardLabel, D2D1::RectF(52, y, 82, y + 16), brAux, false);
+            const float limit = hasTemp ? 78.0f : 118.0f;
+            float width = MeasureTextWidth(model.c_str(), m_fmtFlyCardLabel, false);
+            // Drop vendor and family prefixes before the identifying model number.
+            while (width > limit) {
+                const auto space = model.find(L' ');
+                if (space == std::wstring::npos) break;
+                model.erase(0, space + 1);
+                width = MeasureTextWidth(model.c_str(), m_fmtFlyCardLabel, false);
+            }
+            brMain->SetColor(pal.labelStrong);
+            DrawTextFormatted(rt, model.c_str(), m_fmtFlyCardLabel, D2D1::RectF(82, y, 82 + limit, y + 16), brMain, false);
+            if (hasTemp) drawTempPill(82 + std::min(limit, width) + (model.empty() ? 0 : 6), y + 8, temp);
+        };
+
         // ---- Row 0: CPU ----
         {
-            const float y1 = 44.0f, y2 = 104.0f;
+            const float y1 = 44.0f, y2 = snap.HasDualGpu() ? 102.0f : 104.0f;
             drawRowWash(0, y1, y2);
             drawIconWell(15.0f, 54.0f);
             brMain->SetColor(pal.label);
             DrawCpuIcon(rt, m_roundStroke, 29.0f, 68.0f, brMain);
 
-            brAux->SetColor(pal.label);
-            DrawTextFormatted(rt, L"CPU", m_fmtFlyCardLabel, D2D1::RectF(52.0f, 50.0f, 82.0f, 66.0f), brAux, false);
-            if (snap.hasCpuTemp) {
-                drawTempPill(82.0f, 58.0f, snap.cpuTempC);
-            }
+            drawModel(L"CPU", snap.cpuName, 50, snap.hasCpuTemp, snap.cpuTempC);
 
             D2D1_COLOR_F cpuTxtCol = useAnimColors ? anim.cpuCol : PickLoadColor(snap.cpuPercent, pal);
             D2D1_COLOR_F cpuSigCol = useAnimColors ? anim.cpuSignalCol : PickSignalColor(snap.cpuPercent, pal.accentCpu, pal);
@@ -255,8 +269,58 @@ void RenderEngine::DrawFlyoutContent(
                 cpuCeil, cpuSigCol, slideOffset);
         }
 
-        // ---- Row 1: GPU ----
-        {
+        // Two compact rows share the original GPU + dedicated memory area.
+        if (snap.HasDualGpu()) {
+            auto drawAdapter = [&](int index, float y, const GpuMetrics& card, const auto& samples,
+                                   const wchar_t* label, D2D1_COLOR_F accent) {
+                drawRowWash(index, y, y + 53);
+                drawIconWell(15, y + 13);
+                brMain->SetColor(pal.label);
+                DrawGpuIcon(rt, m_roundStroke, 29, y + 27, brMain);
+                drawModel(label, ShortenGpuName(card.name), y + 2, card.hasTemp, card.tempC);
+
+                if (card.hasUsage) {
+                    _snwprintf_s(buf, _countof(buf), _TRUNCATE,
+                        card.percent < 10 ? L"%.1f" : L"%.0f", card.percent);
+                } else {
+                    wcscpy_s(buf, L"--");
+                }
+                brMain->SetColor(card.hasUsage ? PickLoadColor(card.percent, pal) : pal.muted);
+                DrawTextFormatted(rt, buf, m_fmtFlyCardBig, D2D1::RectF(52, y + 18, 97, y + 48), brMain, true);
+                if (card.hasUsage) {
+                    const float x = 54 + MeasureTextWidth(buf, m_fmtFlyCardBig, true);
+                    brAux->SetColor(pal.muted);
+                    DrawTextFormatted(rt, L"%", m_fmtFlyUnit, D2D1::RectF(x, y + 26, 111, y + 46), brAux, false);
+                }
+
+                auto memory = [&](const wchar_t* kind, float top, bool valid) {
+                    brAux->SetColor(pal.label);
+                    DrawTextFormatted(rt, kind, m_fmtFlyTiny, D2D1::RectF(109, top, 134, top + 16), brAux, false);
+                    brMain->SetColor(valid ? pal.labelStrong : pal.muted);
+                    DrawTextFormatted(rt, valid ? buf : L"--", m_fmtFlyTiny,
+                        D2D1::RectF(135, top, 213, top + 16), brMain, true);
+                };
+                if (card.vramTotalGb < 4) {
+                    _snwprintf_s(buf, _countof(buf), _TRUNCATE, L"%.0f / %.0f MB",
+                        card.vramUsedGb * 1024, card.vramTotalGb * 1024);
+                } else {
+                    _snwprintf_s(buf, _countof(buf), _TRUNCATE, L"%.1f / %.0f GB", card.vramUsedGb, card.vramTotalGb);
+                }
+                memory(L"专用", y + 18, card.hasVram);
+                if (card.sharedBytes < (1ULL << 30)) {
+                    _snwprintf_s(buf, _countof(buf), _TRUNCATE, L"%.0f MB", card.sharedBytes / 1048576.0);
+                } else {
+                    FormatBytesShort(card.sharedBytes, buf, _countof(buf));
+                }
+                memory(L"共享", y + 32, card.hasShared);
+
+                DrawMicroBarHistogram(rt, brMain, D2D1::RectF(215, y + 8, 316, y + 44),
+                    history.count, [&](size_t i) { return history.GetOrdered(samples, i); },
+                    anim.initialized ? anim.gpuSparkCeil : 100.0, PickSignalColor(card.percent, accent, pal), slideOffset);
+            };
+            drawAdapter(1, 103, snap.gpu, history.gpu, L"独显", pal.accentGpu);
+            drawAdapter(4, 157, snap.igpu, history.igpu, L"核显", pal.accentCpu);
+        } else {
             const float y1 = 106.0f, y2 = 166.0f;
             drawRowWash(1, y1, y2);
             drawIconWell(15.0f, 116.0f);
@@ -265,18 +329,18 @@ void RenderEngine::DrawFlyoutContent(
 
             brAux->SetColor(pal.label);
             DrawTextFormatted(rt, L"GPU", m_fmtFlyCardLabel, D2D1::RectF(52.0f, 112.0f, 82.0f, 128.0f), brAux, false);
-            if (snap.hasGpuTemp) {
-                drawTempPill(82.0f, 120.0f, snap.gpuTempC);
+            if (snap.gpu.hasTemp) {
+                drawTempPill(82.0f, 120.0f, snap.gpu.tempC);
             }
 
-            D2D1_COLOR_F gpuTxtCol = useAnimColors ? anim.gpuCol : PickLoadColor(snap.gpuPercent, pal);
-            D2D1_COLOR_F gpuSigCol = useAnimColors ? anim.gpuSignalCol : PickSignalColor(snap.gpuPercent, pal.accentGpu, pal);
+            D2D1_COLOR_F gpuTxtCol = useAnimColors ? anim.gpuCol : PickLoadColor(snap.gpu.percent, pal);
+            D2D1_COLOR_F gpuSigCol = useAnimColors ? anim.gpuSignalCol : PickSignalColor(snap.gpu.percent, pal.accentGpu, pal);
             float bigW = 24.0f;
-            if (snap.hasGpuUsage) {
-                if (snap.gpuPercent < 10.0) {
-                    _snwprintf_s(buf, _countof(buf), _TRUNCATE, L"%.1f", snap.gpuPercent);
+            if (snap.gpu.hasUsage) {
+                if (snap.gpu.percent < 10.0) {
+                    _snwprintf_s(buf, _countof(buf), _TRUNCATE, L"%.1f", snap.gpu.percent);
                 } else {
-                    _snwprintf_s(buf, _countof(buf), _TRUNCATE, L"%.0f", snap.gpuPercent);
+                    _snwprintf_s(buf, _countof(buf), _TRUNCATE, L"%.0f", snap.gpu.percent);
                 }
                 bigW = MeasureTextWidth(buf, m_fmtFlyCardBig, true);
                 brMain->SetColor(gpuTxtCol);
@@ -288,8 +352,8 @@ void RenderEngine::DrawFlyoutContent(
                 DrawTextFormatted(rt, L"--", m_fmtFlyCardBig, D2D1::RectF(52.0f, 129.0f, 92.0f, 158.0f), brMain, true);
             }
 
-            if (snap.hasVram) {
-                _snwprintf_s(buf, _countof(buf), _TRUNCATE, L"显存 %.0f%%", snap.vramPercent);
+            if (snap.gpu.hasVram) {
+                _snwprintf_s(buf, _countof(buf), _TRUNCATE, L"显存 %.0f%%", snap.gpu.vramPercent);
                 float subLeft = 52.0f + bigW + 19.0f;
                 if (subLeft < 196.0f) {
                     brAux->SetColor(pal.muted);
@@ -306,26 +370,26 @@ void RenderEngine::DrawFlyoutContent(
 
         // Hairline divider
         brMain->SetColor(pal.divider);
-        rt->DrawLine(D2D1::Point2F(16.0f, 171.5f), D2D1::Point2F(innerW - 16.0f, 171.5f), brMain, 1.0f);
+        const float dividerY = snap.HasDualGpu() ? 213.0f : 171.5f;
+        rt->DrawLine(D2D1::Point2F(16, dividerY), D2D1::Point2F(innerW - 16, dividerY), brMain, 1.0f);
 
         // ---- Row 2: 24-Segment VRAM & RAM Precision Meters ----
-        {
-            const float y1 = 176.0f, y2 = 254.0f;
-            drawRowWash(2, y1, y2);
+        drawRowWash(2, dividerY + 3, 254);
+        if (!snap.HasDualGpu()) {
 
             // VRAM
             brAux->SetColor(pal.label);
             DrawTextFormatted(rt, L"显存 VRAM", m_fmtFlyCardLabel, D2D1::RectF(16.0f, 183.0f, 124.0f, 199.0f), brAux, false);
-            D2D1_COLOR_F vramTxtCol = snap.hasVram ? (useAnimColors ? anim.vramCol : PickLoadColor(snap.vramPercent, pal, true)) : pal.muted;
-            D2D1_COLOR_F vramSigCol = snap.hasVram ? (useAnimColors ? anim.vramSignalCol : PickSignalColor(snap.vramPercent, pal.accentVram, pal, true)) : pal.muted;
+            D2D1_COLOR_F vramTxtCol = snap.gpu.hasVram ? (useAnimColors ? anim.vramCol : PickLoadColor(snap.gpu.vramPercent, pal, true)) : pal.muted;
+            D2D1_COLOR_F vramSigCol = snap.gpu.hasVram ? (useAnimColors ? anim.vramSignalCol : PickSignalColor(snap.gpu.vramPercent, pal.accentVram, pal, true)) : pal.muted;
 
-            if (snap.hasVram) {
-                _snwprintf_s(buf, _countof(buf), _TRUNCATE, L"%.0f%%", snap.vramPercent);
+            if (snap.gpu.hasVram) {
+                _snwprintf_s(buf, _countof(buf), _TRUNCATE, L"%.0f%%", snap.gpu.vramPercent);
                 float pctW = MeasureTextWidth(buf, m_fmtValue, true);
                 brMain->SetColor(vramTxtCol);
                 DrawTextFormatted(rt, buf, m_fmtValue, D2D1::RectF(innerW - 16.0f - pctW - 4.0f, 183.0f, innerW - 16.0f, 199.0f), brMain, true);
 
-                _snwprintf_s(buf, _countof(buf), _TRUNCATE, L"%.1f / %.0f GB", snap.vramUsedGb, snap.vramTotalGb);
+                _snwprintf_s(buf, _countof(buf), _TRUNCATE, L"%.1f / %.0f GB", snap.gpu.vramUsedGb, snap.gpu.vramTotalGb);
                 brAux->SetColor(pal.muted);
                 m_fmtFlyTiny->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
                 DrawTextFormatted(rt, buf, m_fmtFlyTiny, D2D1::RectF(126.0f, 183.5f, innerW - 16.0f - pctW - 8.0f, 199.0f), brAux, true);
@@ -336,8 +400,10 @@ void RenderEngine::DrawFlyoutContent(
                 DrawTextFormatted(rt, L"不可用", m_fmtFlyTiny, D2D1::RectF(160.0f, 183.5f, innerW - 16.0f, 199.0f), brAux, false);
                 m_fmtFlyTiny->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
             }
-            DrawSegmentedMeter(rt, 16.0f, 203.0f, innerW - 32.0f, 6.5f, snap.hasVram ? dispVramPct : 0.0, 24, pal.trackBg, vramSigCol, brMain);
+            DrawSegmentedMeter(rt, 16.0f, 203.0f, innerW - 32.0f, 6.5f, snap.gpu.hasVram ? dispVramPct : 0.0, 24, pal.trackBg, vramSigCol, brMain);
 
+        }
+        {
             // RAM
             brAux->SetColor(pal.label);
             DrawTextFormatted(rt, L"物理内存 RAM", m_fmtFlyCardLabel, D2D1::RectF(16.0f, 218.0f, 124.0f, 234.0f), brAux, false);
@@ -415,7 +481,8 @@ void RenderEngine::DrawFlyoutContent(
             brMain->SetColor(pal.divider);
             rt->DrawLine(D2D1::Point2F(16.0f, 331.5f), D2D1::Point2F(innerW - 16.0f, 331.5f), brMain, 1.0f);
 
-            std::wstring hwLine = ShortenGpuName(snap.gpuName) + L" · " + ShortenNicName(snap.nicName);
+            std::wstring hwLine = (snap.HasDualGpu() ? L"双显卡" : ShortenGpuName(snap.gpu.name)) +
+                L" · " + ShortenNicName(snap.nicName);
             brAux->SetColor(pal.muted);
             DrawTextFormatted(rt, hwLine.c_str(), m_fmtFlyTiny, D2D1::RectF(16.0f, 335.0f, 212.0f, 358.0f), brAux, false);
 
@@ -521,10 +588,10 @@ void RenderEngine::DrawFlyoutContent(
             }
         };
 
-        // Group 1: Appearance, Rate, CPU Sub-row & Display Position (5 rows x 31 = 155 dip)
+        // Group 1: appearance, rate, CPU/GPU sub-rows and display position.
         {
             const float g1Top = 40.0f;
-            const float g1Bot = g1Top + kRowH * 5.0f; // 195.0f
+            const float g1Bot = g1Top + kRowH * 6.0f;
             D2D1_ROUNDED_RECT grp = D2D1::RoundedRect(D2D1::RectF(12.0f, g1Top, innerW - 12.0f, g1Bot), 10.0f, 10.0f);
             brMain->SetColor(pal.wellBg);
             rt->FillRoundedRectangle(&grp, brMain);
@@ -566,8 +633,20 @@ void RenderEngine::DrawFlyoutContent(
             else if (cfg.row2Col1 == Row2Col1Mode::Hide) row2Idx = 3;
             drawSegGroup(g1Top + kRowH * 3.0f, L"CPU 副行", row2Opts, row2Ctrls, 4, row2Idx, 174.0f);
 
-            // Row 4: Display Position Segmented Control (unified grammar with rows 0-3)
-            const float dispY = g1Top + kRowH * 4.0f;
+            const float gpuY = g1Top + kRowH * 4.0f;
+            brMain->SetColor(pal.divider);
+            rt->DrawLine(D2D1::Point2F(22, gpuY), D2D1::Point2F(innerW - 22, gpuY), brMain, 1.0f);
+            const bool dual = snap.HasDualGpu();
+            const wchar_t* gpuOpts[] = { L"核显", L"温度", L"隐藏" };
+            const FlyoutControl gpuCtrls[] = { FlyoutControl::SegGpuIntegrated,
+                FlyoutControl::SegGpuTemp, FlyoutControl::SegGpuHide };
+            const auto mode = cfg.EffectiveGpuRow(dual);
+            const int selected = mode == GpuRowMode::Integrated ? 0 : (mode == GpuRowMode::Temperature ? 1 : 2);
+            const int first = dual ? 0 : 1;
+            drawSegGroup(gpuY, L"GPU 副行", gpuOpts + first, gpuCtrls + first,
+                3 - first, selected - first, dual ? 138.0f : 104.0f);
+
+            const float dispY = g1Top + kRowH * 5.0f;
             brMain->SetColor(pal.divider);
             rt->DrawLine(D2D1::Point2F(22.0f, dispY), D2D1::Point2F(innerW - 22.0f, dispY), brMain, 1.0f);
 
@@ -590,10 +669,10 @@ void RenderEngine::DrawFlyoutContent(
             drawSegGroup(dispY, L"显示位置", dispLabels, dispCtrls, dCount, displayOpts.activeIndex, dispSegW);
         }
 
-        // Group 2: Toggle Switches (4 rows x 31 = 124 dip)
+        // Group 2: toggle switches
         {
-            const float g2Top = 203.0f;
-            const float g2Bot = g2Top + kRowH * 4.0f; // 327.0f
+            const float g2Top = 234.0f;
+            const float g2Bot = g2Top + kRowH * 3.0f;
             D2D1_ROUNDED_RECT grp = D2D1::RoundedRect(D2D1::RectF(12.0f, g2Top, innerW - 12.0f, g2Bot), 10.0f, 10.0f);
             brMain->SetColor(pal.wellBg);
             rt->FillRoundedRectangle(&grp, brMain);
@@ -602,19 +681,17 @@ void RenderEngine::DrawFlyoutContent(
                 const wchar_t* label;
                 FlyoutControl ctrl;
                 bool on;
-                int animIdx;
             };
-            const ToggleRowSpec rows[4] = {
-                { L"任务栏底部状态微条", FlyoutControl::ToggleMiniBars, cfg.showMiniBars, 0 },
-                { L"显示 GPU 温度", FlyoutControl::ToggleGpuTemp, cfg.showGpuTemp, 1 },
-                { L"显示国际金价（元/克）", FlyoutControl::ToggleGold, cfg.showGoldPrice, 2 },
-                { L"开机自动启动", FlyoutControl::ToggleAutoStart, autoStartEnabled, 3 },
+            const ToggleRowSpec rows[] = {
+                { L"任务栏底部状态微条", FlyoutControl::ToggleMiniBars, cfg.showMiniBars },
+                { L"显示国际金价（元/克）", FlyoutControl::ToggleGold, cfg.showGoldPrice },
+                { L"开机自动启动", FlyoutControl::ToggleAutoStart, autoStartEnabled },
             };
 
             const D2D1_COLOR_F offThumb = light ? Rgba(110, 113, 124, 1.0f) : Rgba(168, 172, 182, 1.0f);
             const D2D1_COLOR_F onThumb = Rgba(255, 255, 255, 1.0f);
 
-            for (int i = 0; i < 4; ++i) {
+            for (size_t i = 0; i < std::size(rows); ++i) {
                 float ry = g2Top + static_cast<float>(i) * kRowH;
                 if (i > 0) {
                     brMain->SetColor(pal.divider);
@@ -634,7 +711,7 @@ void RenderEngine::DrawFlyoutContent(
                 DrawTextFormatted(rt, rows[i].label, m_fmtFlySub, D2D1::RectF(22.0f, ry, 258.0f, ry + kRowH), brMain, false);
 
                 float prog = flyAnim.togglesInitialized
-                    ? std::clamp(flyAnim.togglePos[rows[i].animIdx], 0.0f, 1.0f)
+                    ? std::clamp(flyAnim.togglePos[i], 0.0f, 1.0f)
                     : (rows[i].on ? 1.0f : 0.0f);
                 DrawToggleSwitch(rt, innerW - 54.0f, ry + (kRowH - 18.0f) * 0.5f, 34.0f, 18.0f, prog,
                     pal.trackBg, pal.accentCpu, offThumb, onThumb, brMain);

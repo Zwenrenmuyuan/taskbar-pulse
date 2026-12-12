@@ -108,10 +108,10 @@ void RenderEngine::DrawWidgetContent(
     const double dispCpuPct = anim.initialized ? anim.cpuPct : snap.cpuPercent;
     // GPU and VRAM display whole percentages. Clear their meters as soon as
     // the readout reaches zero, including while an earlier reading fades out.
-    const double dispGpuPct = (snap.hasGpuUsage && std::nearbyint(snap.gpuPercent) > 0.0)
-        ? (anim.initialized ? anim.gpuPct : snap.gpuPercent) : 0.0;
-    const double dispVramPct = (snap.hasVram && std::nearbyint(snap.vramPercent) > 0.0)
-        ? (anim.initialized ? anim.vramPct : snap.vramPercent) : 0.0;
+    const double dispGpuPct = (snap.gpu.hasUsage && std::nearbyint(snap.gpu.percent) > 0.0)
+        ? (anim.initialized ? anim.gpuPct : snap.gpu.percent) : 0.0;
+    const double dispVramPct = (snap.gpu.hasVram && std::nearbyint(snap.gpu.vramPercent) > 0.0)
+        ? (anim.initialized ? anim.vramPct : snap.gpu.vramPercent) : 0.0;
     const double dispRamPct = anim.initialized ? anim.ramPct : snap.ramPercent;
 
     wchar_t valBuf[48]{};
@@ -169,46 +169,68 @@ void RenderEngine::DrawWidgetContent(
     // ---- Col 2: GPU (Micro GPU icon in Cobalt + neutral bold readout + 9-seg B1 ticks) ----
     {
         const auto& c = cols[1];
-        D2D1_COLOR_F gpuCol = useAnimColors ? anim.gpuCol : PickLoadColor(snap.gpuPercent, pal);
-        D2D1_COLOR_F gpuSigCol = useAnimColors ? anim.gpuSignalCol : PickSignalColor(snap.gpuPercent, pal.accentGpu, pal);
+        D2D1_COLOR_F gpuCol = useAnimColors ? anim.gpuCol : PickLoadColor(snap.gpu.percent, pal);
+        D2D1_COLOR_F gpuSigCol = useAnimColors ? anim.gpuSignalCol : PickSignalColor(snap.gpu.percent, pal.accentGpu, pal);
 
-        bool hasTemp = cfg.showGpuTemp && snap.hasGpuTemp;
+        const auto mode = cfg.EffectiveGpuRow(snap.HasDualGpu());
+        const bool hasTemp = mode == GpuRowMode::Temperature && snap.gpu.hasTemp;
         float r1y = hasTemp ? yRow1 : (showBars ? 10.0f : yCenter);
 
-        brMain->SetColor(snap.hasGpuUsage ? gpuSigCol : pal.muted);
-        DrawGpuIcon(rt, m_roundStroke, c.x + 5.5f, r1y + rowH * 0.5f, brMain, 0.86f);
-
-        if (snap.hasGpuUsage) {
-            _snwprintf_s(valBuf, _countof(valBuf), _TRUNCATE, L"%.0f%%", snap.gpuPercent);
+        if (mode == GpuRowMode::Integrated) {
+            auto drawCard = [&](float y, const wchar_t* label, const GpuMetrics& card, D2D1_COLOR_F color) {
+                brAux->SetColor(pal.label);
+                DrawTextFormatted(rt, label, fmtLabel, D2D1::RectF(c.x, y, c.x + 23, y + rowH), brAux, false);
+                if (card.hasUsage) _snwprintf_s(valBuf, _countof(valBuf), _TRUNCATE, L"%.0f%%", card.percent);
+                else wcscpy_s(valBuf, L"--");
+                brMain->SetColor(card.hasUsage ? color : pal.muted);
+                DrawTextFormatted(rt, valBuf, fmtValue, D2D1::RectF(c.x + 23, y, c.x + c.w, y + rowH), brMain, true);
+            };
+            drawCard(yRow1, L"独显", snap.gpu, gpuCol);
+            drawCard(yRow2, L"核显", snap.igpu, PickLoadColor(snap.igpu.percent, pal));
+            if (showBars) {
+                const float half = (c.w - 5.0f) / 2;
+                const auto color = PickSignalColor(snap.igpu.percent, pal.accentCpu, pal);
+                const double pct = snap.igpu.hasUsage && std::nearbyint(snap.igpu.percent) > 0
+                    ? (anim.initialized ? anim.igpuPct : snap.igpu.percent) : 0;
+                DrawSegmentedMeter(rt, c.x, yBar, half, barH, dispGpuPct, 5, pal.trackBg, gpuSigCol, brMain, 1.5f);
+                DrawSegmentedMeter(rt, c.x + half + 5, yBar, half, barH, pct, 5, pal.trackBg, color, brMain, 1.5f);
+            }
         } else {
-            wcscpy_s(valBuf, L"--");
-        }
-        brMain->SetColor(gpuCol);
-        DrawTextFormatted(rt, valBuf, fmtValue, D2D1::RectF(c.x + 13.0f, r1y, c.x + c.w, r1y + rowH), brMain, true);
+            brMain->SetColor(snap.gpu.hasUsage ? gpuSigCol : pal.muted);
+            DrawGpuIcon(rt, m_roundStroke, c.x + 5.5f, r1y + rowH * 0.5f, brMain, 0.86f);
 
-        if (hasTemp) {
-            brAux->SetColor(pal.muted);
-            DrawTextFormatted(rt, L"GPU", fmtLabel, D2D1::RectF(c.x, yRow2, c.x + 28.0f, yRow2 + rowH), brAux, false);
-            _snwprintf_s(valBuf, _countof(valBuf), _TRUNCATE, L"%.0f°C", snap.gpuTempC);
-            brMain->SetColor(useAnimColors ? anim.gpuTempCol : PickTempColor(snap.gpuTempC, pal));
-            DrawTextFormatted(rt, valBuf, fmtSubVal, D2D1::RectF(c.x + 24.0f, yRow2, c.x + c.w, yRow2 + rowH), brMain, true);
-        }
+            if (snap.gpu.hasUsage) {
+                _snwprintf_s(valBuf, _countof(valBuf), _TRUNCATE, L"%.0f%%", snap.gpu.percent);
+            } else {
+                wcscpy_s(valBuf, L"--");
+            }
+            brMain->SetColor(gpuCol);
+            DrawTextFormatted(rt, valBuf, fmtValue, D2D1::RectF(c.x + 13.0f, r1y, c.x + c.w, r1y + rowH), brMain, true);
 
-        if (showBars) {
-            DrawSegmentedMeter(rt, c.x, yBar, c.w, barH, dispGpuPct, 9,
-                pal.trackBg, gpuSigCol, brMain, 1.6f);
+            if (hasTemp) {
+                brAux->SetColor(pal.muted);
+                DrawTextFormatted(rt, L"GPU", fmtLabel, D2D1::RectF(c.x, yRow2, c.x + 28.0f, yRow2 + rowH), brAux, false);
+                _snwprintf_s(valBuf, _countof(valBuf), _TRUNCATE, L"%.0f°C", snap.gpu.tempC);
+                brMain->SetColor(useAnimColors ? anim.gpuTempCol : PickTempColor(snap.gpu.tempC, pal));
+                DrawTextFormatted(rt, valBuf, fmtSubVal, D2D1::RectF(c.x + 24.0f, yRow2, c.x + c.w, yRow2 + rowH), brMain, true);
+            }
+
+            if (showBars) {
+                DrawSegmentedMeter(rt, c.x, yBar, c.w, barH, dispGpuPct, 9,
+                    pal.trackBg, gpuSigCol, brMain, 1.6f);
+            }
         }
     }
 
     // ---- Col 3: VRAM & RAM (Dual 7+7 Indigo & Sky B1 segmented ticks) ----
     {
         const auto& c = cols[2];
-        D2D1_COLOR_F vramCol = snap.hasVram
-            ? (useAnimColors ? anim.vramCol : PickLoadColor(snap.vramPercent, pal, true))
+        D2D1_COLOR_F vramCol = snap.gpu.hasVram
+            ? (useAnimColors ? anim.vramCol : PickLoadColor(snap.gpu.vramPercent, pal, true))
             : pal.label;
         D2D1_COLOR_F ramCol = useAnimColors ? anim.ramCol : PickLoadColor(snap.ramPercent, pal, true);
-        D2D1_COLOR_F vramSigCol = snap.hasVram
-            ? (useAnimColors ? anim.vramSignalCol : PickSignalColor(snap.vramPercent, pal.accentVram, pal, true))
+        D2D1_COLOR_F vramSigCol = snap.gpu.hasVram
+            ? (useAnimColors ? anim.vramSignalCol : PickSignalColor(snap.gpu.vramPercent, pal.accentVram, pal, true))
             : pal.muted;
         D2D1_COLOR_F ramSigCol = useAnimColors ? anim.ramSignalCol : PickSignalColor(snap.ramPercent, pal.accentRam, pal, true);
 
@@ -234,7 +256,7 @@ void RenderEngine::DrawWidgetContent(
             DrawTextFormatted(rt, pctBuf, fmtValue, D2D1::RectF(c.x + 26.0f, rowY, c.x + c.w, rowY + rowH), brMain, true);
         };
 
-        drawDualMemRow(yRow1, L"显存", snap.hasVram, snap.vramUsedGb, snap.vramPercent, vramCol);
+        drawDualMemRow(yRow1, L"显存", snap.gpu.hasVram, snap.gpu.vramUsedGb, snap.gpu.vramPercent, vramCol);
         drawDualMemRow(yRow2, L"内存", true, snap.ramUsedGb, snap.ramPercent, ramCol);
 
         if (showBars) {
@@ -277,8 +299,8 @@ void RenderEngine::DrawWidgetContent(
         const float x = pad + 349.0f;
         const float w = 70.0f;
 
-        brMain->SetColor(gold.cnyPerGram > 0.0 ? pal.gold : pal.muted);
-        DrawGoldIcon(rt, m_roundStroke, x + 5.8f, yRow1 + rowH * 0.5f, brMain, 0.96f);
+        brMain->SetColor(pal.muted);
+        DrawGoldIcon(rt, m_goldFaces, x + 6.2f, yRow1 + rowH * 0.5f, brMain, gold.cnyPerGram > 0.0);
 
         if (gold.cnyPerGram > 0.0) {
             _snwprintf_s(valBuf, _countof(valBuf), _TRUNCATE, L"%.1f", gold.cnyPerGram);

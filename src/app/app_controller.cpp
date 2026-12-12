@@ -219,7 +219,7 @@ void AdvanceFlyoutAnim(AppState* app, float dt, bool& outDirty) {
     app->flyoutSheetScrollTarget = clampedTarget;
     outDirty |= anim::Damp(fa.sheetScrollY, clampedTarget, 26.0f, dt, 0.25f);
 
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < static_cast<int>(std::size(fa.rowHover)); ++i) {
         float rowTarget = (!app->flyoutSettingsPage && app->flyoutHoverRow == i) ? 1.0f : 0.0f;
         outDirty |= anim::Damp(fa.rowHover[i], rowTarget, 34.0f, dt);
     }
@@ -231,17 +231,16 @@ void AdvanceFlyoutAnim(AppState* app, float dt, bool& outDirty) {
         outDirty |= anim::Damp(fa.ctrlPress[i], (app->flyoutPressedCtrl == c) ? 1.0f : 0.0f, 60.0f, dt);
     }
 
-    const float tTargets[4] = {
+    const float tTargets[] = {
         app->cfg.showMiniBars ? 1.0f : 0.0f,
-        app->cfg.showGpuTemp ? 1.0f : 0.0f,
         app->cfg.showGoldPrice ? 1.0f : 0.0f,
         app->autoStartCached ? 1.0f : 0.0f,
     };
     if (!fa.togglesInitialized) {
-        for (int i = 0; i < 4; ++i) fa.togglePos[i] = tTargets[i];
+        std::copy(std::begin(tTargets), std::end(tTargets), fa.togglePos);
         fa.togglesInitialized = true;
     } else {
-        for (int i = 0; i < 4; ++i) {
+        for (size_t i = 0; i < std::size(tTargets); ++i) {
             outDirty |= anim::Damp(fa.togglePos[i], tTargets[i], 30.0f, dt, 0.003f);
         }
     }
@@ -289,17 +288,22 @@ void StepAnimations(AppState* app) {
     const Palette pal = MakePalette(light, minimal);
 
     const double targetCpu = app->snap.cpuPercent;
-    const double targetGpu = app->snap.hasGpuUsage ? app->snap.gpuPercent : 0.0;
-    const double targetVram = app->snap.hasVram ? app->snap.vramPercent : 0.0;
+    const double targetGpu = app->snap.gpu.hasUsage ? app->snap.gpu.percent : 0.0;
+    const double targetIgpu = app->snap.igpu.hasUsage ? app->snap.igpu.percent : 0.0;
+    const double targetVram = app->snap.gpu.hasVram ? app->snap.gpu.vramPercent : 0.0;
     const double targetRam = app->snap.ramPercent;
     const double targetNetLog = ComputeNetLogPct(app->snap);
     const double targetCpuCeil = ComputeWindowPeak(app->history, app->history.cpu);
-    const double targetGpuCeil = ComputeWindowPeak(app->history, app->history.gpu);
+    double targetGpuCeil = ComputeWindowPeak(app->history, app->history.gpu);
+    if (app->snap.HasDualGpu()) {
+        targetGpuCeil = std::max(targetGpuCeil, ComputeWindowPeak(app->history, app->history.igpu));
+    }
     const double targetNetMax = ComputeFlyoutNetMax(app->history);
 
     if (!app->anim.initialized) {
         app->anim.cpuPct = targetCpu;
         app->anim.gpuPct = targetGpu;
+        app->anim.igpuPct = targetIgpu;
         app->anim.vramPct = targetVram;
         app->anim.ramPct = targetRam;
         app->anim.netLogPct = targetNetLog;
@@ -311,6 +315,7 @@ void StepAnimations(AppState* app) {
     } else {
         metricsDirty |= anim::DampDouble(app->anim.cpuPct, targetCpu, 16.0f, dt, 0.08);
         metricsDirty |= anim::DampDouble(app->anim.gpuPct, targetGpu, 16.0f, dt, 0.08);
+        metricsDirty |= anim::DampDouble(app->anim.igpuPct, targetIgpu, 16.0f, dt, 0.08);
         metricsDirty |= anim::DampDouble(app->anim.vramPct, targetVram, 16.0f, dt, 0.08);
         metricsDirty |= anim::DampDouble(app->anim.ramPct, targetRam, 16.0f, dt, 0.08);
         metricsDirty |= anim::DampDouble(app->anim.netLogPct, targetNetLog, 17.0f, dt, 0.12);
@@ -322,14 +327,14 @@ void StepAnimations(AppState* app) {
     }
 
     const D2D1_COLOR_F targetCpuCol = PickLoadColor(app->snap.cpuPercent, pal);
-    const D2D1_COLOR_F targetGpuCol = PickLoadColor(app->snap.gpuPercent, pal);
-    const D2D1_COLOR_F targetVramCol = app->snap.hasVram ? PickLoadColor(app->snap.vramPercent, pal, true) : pal.label;
+    const D2D1_COLOR_F targetGpuCol = PickLoadColor(app->snap.gpu.percent, pal);
+    const D2D1_COLOR_F targetVramCol = app->snap.gpu.hasVram ? PickLoadColor(app->snap.gpu.vramPercent, pal, true) : pal.label;
     const D2D1_COLOR_F targetRamCol = PickLoadColor(app->snap.ramPercent, pal, true);
     const D2D1_COLOR_F targetCpuTempCol = app->snap.hasCpuTemp ? PickTempColor(app->snap.cpuTempC, pal) : pal.label;
-    const D2D1_COLOR_F targetGpuTempCol = app->snap.hasGpuTemp ? PickTempColor(app->snap.gpuTempC, pal) : pal.label;
+    const D2D1_COLOR_F targetGpuTempCol = app->snap.gpu.hasTemp ? PickTempColor(app->snap.gpu.tempC, pal) : pal.label;
     const D2D1_COLOR_F targetCpuSigCol = PickSignalColor(app->snap.cpuPercent, pal.accentCpu, pal);
-    const D2D1_COLOR_F targetGpuSigCol = PickSignalColor(app->snap.gpuPercent, pal.accentGpu, pal);
-    const D2D1_COLOR_F targetVramSigCol = app->snap.hasVram ? PickSignalColor(app->snap.vramPercent, pal.accentVram, pal, true) : pal.muted;
+    const D2D1_COLOR_F targetGpuSigCol = PickSignalColor(app->snap.gpu.percent, pal.accentGpu, pal);
+    const D2D1_COLOR_F targetVramSigCol = app->snap.gpu.hasVram ? PickSignalColor(app->snap.gpu.vramPercent, pal.accentVram, pal, true) : pal.muted;
     const D2D1_COLOR_F targetRamSigCol = PickSignalColor(app->snap.ramPercent, pal.accentRam, pal, true);
 
     if (!app->anim.colorsInitialized ||
@@ -601,14 +606,14 @@ void SyncAnimatedMetricTargetsImmediate(AppState* app) {
     const bool minimal = (app->cfg.style == VisualStyle::Minimal);
     const Palette pal = MakePalette(light, minimal);
     app->anim.cpuCol = PickLoadColor(app->snap.cpuPercent, pal);
-    app->anim.gpuCol = PickLoadColor(app->snap.gpuPercent, pal);
-    app->anim.vramCol = app->snap.hasVram ? PickLoadColor(app->snap.vramPercent, pal, true) : pal.label;
+    app->anim.gpuCol = PickLoadColor(app->snap.gpu.percent, pal);
+    app->anim.vramCol = app->snap.gpu.hasVram ? PickLoadColor(app->snap.gpu.vramPercent, pal, true) : pal.label;
     app->anim.ramCol = PickLoadColor(app->snap.ramPercent, pal, true);
     app->anim.cpuTempCol = app->snap.hasCpuTemp ? PickTempColor(app->snap.cpuTempC, pal) : pal.label;
-    app->anim.gpuTempCol = app->snap.hasGpuTemp ? PickTempColor(app->snap.gpuTempC, pal) : pal.label;
+    app->anim.gpuTempCol = app->snap.gpu.hasTemp ? PickTempColor(app->snap.gpu.tempC, pal) : pal.label;
     app->anim.cpuSignalCol = PickSignalColor(app->snap.cpuPercent, pal.accentCpu, pal);
-    app->anim.gpuSignalCol = PickSignalColor(app->snap.gpuPercent, pal.accentGpu, pal);
-    app->anim.vramSignalCol = app->snap.hasVram ? PickSignalColor(app->snap.vramPercent, pal.accentVram, pal, true) : pal.muted;
+    app->anim.gpuSignalCol = PickSignalColor(app->snap.gpu.percent, pal.accentGpu, pal);
+    app->anim.vramSignalCol = app->snap.gpu.hasVram ? PickSignalColor(app->snap.gpu.vramPercent, pal.accentVram, pal, true) : pal.muted;
     app->anim.ramSignalCol = PickSignalColor(app->snap.ramPercent, pal.accentRam, pal, true);
     app->anim.lastLightTheme = light;
     app->anim.lastMinimalStyle = minimal;
@@ -676,8 +681,11 @@ void ExecuteMenuCommand(AppState* app, UINT cmd) {
             app->cfg.row2Col1 = Row2Col1Mode::Hide;
             changed = true;
             break;
-        case IDM_TOGGLE_GPUTEMP:
-            app->cfg.showGpuTemp = !app->cfg.showGpuTemp;
+        case IDM_GPU_TEMP:
+        case IDM_GPU_HIDE:
+        case IDM_GPU_INTEGRATED:
+            app->cfg.gpuRow = cmd == IDM_GPU_TEMP ? GpuRowMode::Temperature :
+                (cmd == IDM_GPU_HIDE ? GpuRowMode::Hidden : GpuRowMode::Integrated);
             changed = true;
             break;
         case IDM_TOGGLE_GOLD:

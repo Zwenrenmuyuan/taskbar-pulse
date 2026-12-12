@@ -54,7 +54,7 @@ FluentMenuSpec BuildMainMenuSpec(const AppConfig& cfg, bool flyoutVisible) {
         { kSubTheme, false, false, true, MenuCheckStyle::None, false, L"配色主题" },
         { IDM_TOGGLE_BARS, false, false, false, MenuCheckStyle::Check, cfg.showMiniBars, barText },
         { kSubRow2, false, false, true, MenuCheckStyle::None, false, L"CPU 副行指标" },
-        { IDM_TOGGLE_GPUTEMP, false, false, false, MenuCheckStyle::Check, cfg.showGpuTemp, L"显示 GPU 温度" },
+        { kSubGpuRow, false, false, true, MenuCheckStyle::None, false, L"GPU 副行指标" },
         { IDM_TOGGLE_GOLD, false, false, false, MenuCheckStyle::Check, cfg.showGoldPrice, L"显示国际金价（元/克）" },
         { 0, true, false, false, MenuCheckStyle::None, false, L"" },
         { kSubDisplay, false, false, true, MenuCheckStyle::None, false, L"显示位置" },
@@ -92,6 +92,16 @@ FluentMenuSpec BuildSubmenuSpec(AppState* app, UINT subId) {
             { IDM_ROW2_MEM_PCT, false, false, false, MenuCheckStyle::Radio, cfg.row2Col1 == Row2Col1Mode::MemPct, L"显示内存占用率" },
             { IDM_ROW2_HIDE, false, false, false, MenuCheckStyle::Radio, cfg.row2Col1 == Row2Col1Mode::Hide, L"隐藏（仅显示 CPU 占用）" },
         };
+    } else if (subId == kSubGpuRow) {
+        spec.cardWidthDip = 196.0f;
+        const bool dual = app->snap.HasDualGpu();
+        const auto mode = cfg.EffectiveGpuRow(dual);
+        if (dual) spec.items.push_back({ IDM_GPU_INTEGRATED, false, false, false, MenuCheckStyle::Radio,
+            mode == GpuRowMode::Integrated, L"显示核显占用率" });
+        spec.items.push_back({ IDM_GPU_TEMP, false, false, false, MenuCheckStyle::Radio,
+            mode == GpuRowMode::Temperature, dual ? L"显示独显温度" : L"显示 GPU 温度" });
+        spec.items.push_back({ IDM_GPU_HIDE, false, false, false, MenuCheckStyle::Radio,
+            mode == GpuRowMode::Hidden, L"隐藏" });
     } else if (subId == kSubRate) {
         spec.cardWidthDip = 180.0f;
         spec.items = {

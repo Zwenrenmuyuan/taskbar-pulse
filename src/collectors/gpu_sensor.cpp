@@ -3,7 +3,6 @@
 #define NTDDI_VERSION 0x0A000000
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <dxgi1_4.h>
 
 #include "collectors/gpu_sensor.hpp"
 #include <algorithm>
@@ -91,8 +90,9 @@ std::wstring Utf8ToWide(const char* s) {
     if (!s || !*s) return {};
     int len = MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0);
     if (len <= 1) return {};
-    std::wstring out(len - 1, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s, -1, out.data(), len);
+    std::wstring out(len, L'\0');
+    if (!MultiByteToWideChar(CP_UTF8, 0, s, -1, out.data(), len)) return {};
+    out.pop_back();
     return out;
 }
 
@@ -174,8 +174,11 @@ bool GpuSensor::InitNvapi() {
 }
 
 void GpuSensor::Initialize() {
-    if (InitNvapi()) return;
+    if (!InitNvapi()) InitNvml();
+    m_counters.Initialize(m_nvapiReady || m_nvmlReady, m_gpuName);
+}
 
+void GpuSensor::InitNvml() {
     m_hNvml = LoadLibraryW(L"nvml.dll");
     if (!m_hNvml) {
         wchar_t progFiles[MAX_PATH]{};
@@ -227,38 +230,23 @@ void GpuSensor::Initialize() {
             }
         }
     }
-
-    if (m_gpuName.empty()) {
-        IDXGIFactory1* factory = nullptr;
-        if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) && factory) {
-            IDXGIAdapter1* ad = nullptr;
-            SIZE_T bestDed = 0;
-            for (UINT i = 0; factory->EnumAdapters1(i, &ad) != DXGI_ERROR_NOT_FOUND; ++i) {
-                DXGI_ADAPTER_DESC1 desc{};
-                if (SUCCEEDED(ad->GetDesc1(&desc))) {
-                    if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0 && desc.DedicatedVideoMemory > bestDed) {
-                        bestDed = desc.DedicatedVideoMemory;
-                        m_gpuName = desc.Description;
-                        m_fallbackVramTotalGb = static_cast<double>(desc.DedicatedVideoMemory) / kBytesPerGiB;
-                    }
-                }
-                ad->Release();
-            }
-            factory->Release();
-        }
-    }
 }
 
 void GpuSensor::Poll(SystemSnapshot& out) {
-    out.gpuName = m_gpuName;
+    PollNvidia(out.gpu);
+    m_counters.Poll(out);
+}
+
+void GpuSensor::PollNvidia(GpuMetrics& out) {
+    out.name = m_gpuName;
     if (m_nvapiReady && m_nvapiGpu) {
         if (m_pNvapiPstates) {
             NvDynamicPstatesInfoEx ps{};
             ps.version = (1u << 16) | sizeof(ps);
             if (reinterpret_cast<PFN_NvAPI_GPU_GetDynamicPstatesInfoEx>(m_pNvapiPstates)(m_nvapiGpu, &ps) == 0 &&
                 ps.utilization[0].bIsPresent) {
-                out.gpuPercent = std::clamp(static_cast<double>(ps.utilization[0].percentage), 0.0, 100.0);
-                out.hasGpuUsage = true;
+                out.percent = std::clamp(static_cast<double>(ps.utilization[0].percentage), 0.0, 100.0);
+                out.hasUsage = true;
             }
         }
         if (m_pNvapiTherm) {
@@ -266,8 +254,8 @@ void GpuSensor::Poll(SystemSnapshot& out) {
             ts.version = (2u << 16) | sizeof(ts);
             if (reinterpret_cast<PFN_NvAPI_GPU_GetThermalSettings>(m_pNvapiTherm)(m_nvapiGpu, 0, &ts) == 0 &&
                 ts.count > 0) {
-                out.gpuTempC = static_cast<double>(ts.sensor[0].currentTemp);
-                out.hasGpuTemp = true;
+                out.tempC = static_cast<double>(ts.sensor[0].currentTemp);
+                out.hasTemp = true;
             }
         }
         if (m_pNvapiMemEx) {
@@ -286,23 +274,20 @@ void GpuSensor::Poll(SystemSnapshot& out) {
         return;
     }
 
-    if (!m_nvmlReady || !m_nvmlDev) {
-        out.vramTotalGb = m_fallbackVramTotalGb;
-        return;
-    }
+    if (!m_nvmlReady || !m_nvmlDev) return;
 
     if (m_pNvmlUtil) {
         nvmlUtilization_t util{};
         if (reinterpret_cast<PFN_nvmlDeviceGetUtilizationRates>(m_pNvmlUtil)(m_nvmlDev, &util) == 0) {
-            out.gpuPercent = std::clamp(static_cast<double>(util.gpu), 0.0, 100.0);
-            out.hasGpuUsage = true;
+            out.percent = std::clamp(static_cast<double>(util.gpu), 0.0, 100.0);
+            out.hasUsage = true;
         }
     }
     if (m_pNvmlTemp) {
         unsigned int temp = 0;
         if (reinterpret_cast<PFN_nvmlDeviceGetTemperature>(m_pNvmlTemp)(m_nvmlDev, 0, &temp) == 0) {
-            out.gpuTempC = static_cast<double>(temp);
-            out.hasGpuTemp = true;
+            out.tempC = static_cast<double>(temp);
+            out.hasTemp = true;
         }
     }
 

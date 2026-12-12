@@ -28,6 +28,7 @@ private:
     void InitFreq();
     void InitTemp();
 
+    std::wstring m_name;
     bool m_hasPrevCpu = false;
     uint64_t m_prevIdle = 0;
     uint64_t m_prevKernel = 0;

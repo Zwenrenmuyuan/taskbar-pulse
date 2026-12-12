@@ -48,6 +48,25 @@ CpuSensor::~CpuSensor() {
 }
 
 void CpuSensor::Initialize() {
+    wchar_t brand[256]{};
+    DWORD size = sizeof(brand);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+            L"ProcessorNameString", RRF_RT_REG_SZ, nullptr, brand, &size) == ERROR_SUCCESS) {
+        m_name = brand;
+        for (const wchar_t* mark : {L"(R)", L"(TM)"}) {
+            size_t pos;
+            while ((pos = m_name.find(mark)) != std::wstring::npos) m_name.erase(pos, wcslen(mark));
+        }
+        // Keep the model number, drop clock and core-count marketing suffixes.
+        for (const wchar_t* suffix : {L" @ ", L" with ", L" CPU", L" Processor", L"-Core", L"-core"}) {
+            size_t pos = m_name.find(suffix);
+            if (pos == std::wstring::npos) continue;
+            if (*suffix == L'-') pos = m_name.rfind(L' ', pos);
+            if (pos != std::wstring::npos && pos > 0) m_name.resize(pos);
+        }
+        m_name.erase(0, m_name.find_first_not_of(L' '));
+        m_name.erase(m_name.find_last_not_of(L' ') + 1);
+    }
     InitFreq();
     InitTemp();
     SystemSnapshot dummy{};
@@ -104,6 +123,7 @@ void CpuSensor::InitTemp() {
 }
 
 void CpuSensor::PollUsageAndFreq(SystemSnapshot& out) {
+    out.cpuName = m_name;
     FILETIME idleFt{}, kernelFt{}, userFt{};
     if (GetSystemTimes(&idleFt, &kernelFt, &userFt)) {
         uint64_t idle = FileTimeToU64(idleFt);

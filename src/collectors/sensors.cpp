@@ -6,7 +6,8 @@
 
 void HistoryBuffer::Push(const SystemSnapshot& s) {
     cpu[head] = static_cast<float>(std::clamp(s.cpuPercent, 0.0, 100.0));
-    gpu[head] = static_cast<float>(std::clamp(s.gpuPercent, 0.0, 100.0));
+    gpu[head] = static_cast<float>(std::clamp(s.gpu.percent, 0.0, 100.0));
+    igpu[head] = static_cast<float>(std::clamp(s.igpu.percent, 0.0, 100.0));
     ram[head] = static_cast<float>(std::clamp(s.ramPercent, 0.0, 100.0));
     netDown[head] = static_cast<float>(std::max(0.0, s.netDownBps));
     netUp[head] = static_cast<float>(std::max(0.0, s.netUpBps));

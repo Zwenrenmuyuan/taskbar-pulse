@@ -153,8 +153,12 @@ AppConfig LoadConfigFromPath(const std::wstring& path) {
     else if (r2c1 == static_cast<int>(Row2Col1Mode::CpuTemp)) cfg.row2Col1 = Row2Col1Mode::CpuTemp;
     else cfg.row2Col1 = defaults.row2Col1;
 
-    cfg.showGpuTemp = GetPrivateProfileIntW(
-        kSection, L"ShowGpuTemp", defaults.showGpuTemp ? 1 : 0, path.c_str()) != 0;
+    const int gpuRow = GetPrivateProfileIntW(kSection, L"GpuRowMode", -1, path.c_str());
+    if (gpuRow >= 0 && gpuRow <= static_cast<int>(GpuRowMode::Integrated)) {
+        cfg.gpuRow = static_cast<GpuRowMode>(gpuRow);
+    } else if (!GetPrivateProfileIntW(kSection, L"ShowGpuTemp", 1, path.c_str())) {
+        cfg.gpuRow = GpuRowMode::Hidden;
+    }
     cfg.showGoldPrice = GetPrivateProfileIntW(
         kSection, L"ShowGoldPrice", defaults.showGoldPrice ? 1 : 0, path.c_str()) != 0;
 
@@ -211,7 +215,8 @@ void SaveConfigToPath(const AppConfig& cfg, const std::wstring& path) {
     writeInt(L"ThemeMode", static_cast<int>(cfg.theme));
     writeInt(L"ShowMiniBars", cfg.showMiniBars ? 1 : 0);
     writeInt(L"Row2Col1Mode", static_cast<int>(cfg.row2Col1));
-    writeInt(L"ShowGpuTemp", cfg.showGpuTemp ? 1 : 0);
+    writeInt(L"GpuRowMode", static_cast<int>(cfg.gpuRow));
+    writeInt(L"ShowGpuTemp", cfg.gpuRow != GpuRowMode::Hidden ? 1 : 0);
     writeInt(L"ShowGoldPrice", cfg.showGoldPrice ? 1 : 0);
     writeInt(L"RefreshMs", cfg.refreshMs);
     writeInt(L"OffsetXDip", cfg.offsetXDip);

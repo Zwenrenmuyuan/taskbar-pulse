@@ -77,6 +77,7 @@ RenderEngine::~RenderEngine() {
     SafeRelease(m_fmtValue);
     SafeRelease(m_fmtLabel);
     SafeRelease(m_roundStroke);
+    for (auto& face : m_goldFaces) SafeRelease(face);
     SafeRelease(m_tabularTypo);
     SafeRelease(m_wicFactory);
     SafeRelease(m_dwFactory);
@@ -112,6 +113,7 @@ bool RenderEngine::Initialize() {
     }
 
     m_roundStroke = CreateRoundStrokeStyle(m_d2dFactory);
+    CreateGoldIcon(m_d2dFactory, m_goldFaces);
 
     const wchar_t* fontPrimary = L"Segoe UI Variable Text";
     auto makeFmt = [&](float size, DWRITE_FONT_WEIGHT weight, DWRITE_TEXT_ALIGNMENT align,

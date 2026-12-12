@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <string>
 #include "collectors/sensors.hpp"
+#include "collectors/gpu_counters.hpp"
 
 class GpuSensor {
 public:
@@ -24,6 +25,9 @@ public:
 
 private:
     bool InitNvapi();
+    void InitNvml();
+    void PollNvidia(GpuMetrics& out);
+    GpuCounters m_counters;
 
     HMODULE m_hNvapi = nullptr;
     bool m_nvapiReady = false;
@@ -37,7 +41,6 @@ private:
     bool m_nvmlReady = false;
     void* m_nvmlDev = nullptr;
     std::wstring m_gpuName;
-    double m_fallbackVramTotalGb = 0.0;
     void* m_pNvmlShutdown = nullptr;
     void* m_pNvmlUtil = nullptr;
     void* m_pNvmlTemp = nullptr;

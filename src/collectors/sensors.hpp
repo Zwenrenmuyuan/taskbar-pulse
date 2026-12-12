@@ -4,23 +4,32 @@
 #include <cstdint>
 #include <string>
 
+struct GpuMetrics {
+    std::wstring name;
+    double percent = 0.0;
+    double tempC = 0.0;
+    bool hasUsage = false;
+    bool hasTemp = false;
+
+    double vramUsedGb = 0.0;
+    double vramTotalGb = 0.0;
+    double vramPercent = 0.0;
+    bool hasVram = false;
+    uint64_t sharedBytes = 0;
+    bool hasShared = false;
+};
+
 struct SystemSnapshot {
+    std::wstring cpuName;
     double cpuPercent = 0.0;
     double cpuFreqGhz = 0.0;
     bool hasCpuFreq = false;
     double cpuTempC = 0.0;
     bool hasCpuTemp = false;
 
-    double gpuPercent = 0.0;
-    double gpuTempC = 0.0;
-    bool hasGpuUsage = false;
-    bool hasGpuTemp = false;
-
-    double vramUsedGb = 0.0;
-    double vramTotalGb = 0.0;
-    double vramPercent = 0.0;
-    bool hasVram = false;
-    std::wstring gpuName;
+    GpuMetrics gpu;   // Primary adapter, also used on single-GPU systems.
+    GpuMetrics igpu;  // Populated only for a discrete + integrated pair.
+    bool HasDualGpu() const { return !igpu.name.empty(); }
 
     double ramUsedGb = 0.0;
     double ramTotalGb = 0.0;
@@ -37,6 +46,7 @@ struct HistoryBuffer {
     static constexpr size_t kCapacity = 48;
     std::array<float, kCapacity> cpu{};
     std::array<float, kCapacity> gpu{};
+    std::array<float, kCapacity> igpu{};
     std::array<float, kCapacity> ram{};
     std::array<float, kCapacity> netDown{};
     std::array<float, kCapacity> netUp{};

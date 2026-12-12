@@ -41,14 +41,22 @@ void UpdateTrayIcon(AppState* app, bool add) {
     nid.uCallbackMessage = kMsgTray;
     nid.hIcon = app->hIcon;
 
-    if (app->snap.hasGpuUsage && app->snap.hasGpuTemp) {
-        _snwprintf_s(nid.szTip, _countof(nid.szTip), _TRUNCATE,
-            L"系统状态栏监控\nCPU %.1f%% · GPU %.0f%% %.0f°C · 内存 %.1fGB",
-            app->snap.cpuPercent, app->snap.gpuPercent, app->snap.gpuTempC, app->snap.ramUsedGb);
-    } else {
-        _snwprintf_s(nid.szTip, _countof(nid.szTip), _TRUNCATE,
-            L"系统状态栏监控\nCPU %.1f%% · 内存 %.1fGB",
-            app->snap.cpuPercent, app->snap.ramUsedGb);
+    const auto& snap = app->snap;
+    _snwprintf_s(nid.szTip, _countof(nid.szTip), _TRUNCATE,
+        L"系统状态栏监控\nCPU %.1f%% · 内存 %.1f GB", snap.cpuPercent, snap.ramUsedGb);
+    auto appendGpu = [&](const wchar_t* label, const GpuMetrics& card) {
+        wchar_t usage[16] = L"--", temp[16]{};
+        if (card.hasUsage) _snwprintf_s(usage, _countof(usage), _TRUNCATE, L"%.0f%%", card.percent);
+        if (card.hasTemp) _snwprintf_s(temp, _countof(temp), _TRUNCATE, L" %.0f°C", card.tempC);
+        size_t len = wcslen(nid.szTip);
+        _snwprintf_s(nid.szTip + len, _countof(nid.szTip) - len, _TRUNCATE,
+            L"%ls %ls%ls", label, usage, temp);
+    };
+    if (snap.HasDualGpu()) {
+        appendGpu(L"\n独显", snap.gpu);
+        appendGpu(L" · 核显", snap.igpu);
+    } else if (snap.gpu.hasUsage || snap.gpu.hasTemp) {
+        appendGpu(L"\nGPU", snap.gpu);
     }
 
     if (app->cfg.showGoldPrice) {
