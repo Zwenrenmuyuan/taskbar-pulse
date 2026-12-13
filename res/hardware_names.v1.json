@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "rulesVersion": 1,
+  "stripPrefixes": ["AMD", "Intel", "NVIDIA GeForce", "NVIDIA", "GeForce"],
+  "cpu": [
+    { "match": "Ryzen {tier} {model}",      "forms": ["Ryzen {tier} {model}", "R{tier} {model}", "{model}"] },
+    { "match": "Ryzen AI {tier} {model}",   "forms": ["Ryzen AI {tier} {model}", "AI {tier} {model}", "{model}"] },
+    { "match": "Ryzen Threadripper {model}", "forms": ["Ryzen Threadripper {model}", "TR {model}", "{model}"] },
+    { "match": "Core Ultra {tier} {model}", "forms": ["Core Ultra {tier} {model}", "Ultra {tier} {model}", "{model}"] },
+    { "match": "Core i{tier}-{model}",      "forms": ["Core i{tier}-{model}", "i{tier}-{model}", "{model}"] },
+    { "match": "Core {tier} {model}",       "forms": ["Core {tier} {model}", "{model}"] },
+    { "match": "Xeon {model}",              "forms": ["Xeon {model}", "{model}"] },
+    { "match": "EPYC {model}",              "forms": ["EPYC {model}", "{model}"] }
+  ],
+  "gpu": [
+    { "match": "RTX {model}",      "forms": ["RTX {model}", "{model}"] },
+    { "match": "GTX {model}",      "forms": ["GTX {model}", "{model}"] },
+    { "match": "Radeon Graphics",  "forms": ["AMD Radeon", "Radeon"] },
+    { "match": "Radeon RX {model}", "forms": ["Radeon RX {model}", "RX {model}", "{model}"] },
+    { "match": "Radeon {model}",   "forms": ["Radeon {model}", "{model}"] },
+    { "match": "Arc {model}",      "forms": ["Arc {model}", "{model}"] }
+  ]
+}

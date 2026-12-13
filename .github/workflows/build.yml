@@ -103,7 +103,7 @@ jobs:
           .\build\config_test.exe
           if ($LASTEXITCODE -ne 0) { throw "config_test failed" }
 
-          clang++ -std=c++20 -O2 -Wall -Wextra -Isrc -Ires tests/hardware_name_test.cpp src/core/hardware_name/formatter.cpp src/core/hardware_name/rules.cpp src/core/config.cpp build/app.res -o build/hardware_name_test.exe -lruntimeobject -lshell32 -lole32 -luuid -ladvapi32
+          clang++ -std=c++20 -O2 -Wall -Wextra -Isrc -Ires tests/hardware_name_test.cpp src/core/hardware_name/formatter.cpp src/core/hardware_name/overrides.cpp src/core/hardware_name/rules.cpp src/core/config.cpp build/app.res -o build/hardware_name_test.exe -lruntimeobject -lshell32 -lole32 -luuid -ladvapi32
           if ($LASTEXITCODE -ne 0) { throw "hardware_name_test build failed" }
           .\build\hardware_name_test.exe
           if ($LASTEXITCODE -ne 0) { throw "hardware_name_test failed" }

@@ -101,9 +101,23 @@ std::vector<std::wstring> Formatter::Candidates(Device device, View raw) const {
     }
     if (strip) text.remove_prefix(strip + 1);
 
+    const auto withSuffix = text;
+    if (device == Device::Gpu) {
+        size_t suffixLength = 0;
+        for (const auto& suffix : stripGpuSuffixes) {
+            if (suffix.size() <= suffixLength || text.size() <= suffix.size()) continue;
+            const auto start = text.size() - suffix.size();
+            if (text[start - 1] == L' ' && StartsWith(text.substr(start), suffix))
+                suffixLength = suffix.size();
+        }
+        if (suffixLength) text.remove_suffix(suffixLength + 1);
+    }
+
     for (const auto& rule : device == Device::Cpu ? cpu : gpu) {
         View tier, model;
-        if (!Match(rule.match, text, tier, model)) continue;
+        // A local pattern may explicitly name a suffix added to the defaults later.
+        if (!Match(rule.match, text, tier, model) &&
+            (text.size() == withSuffix.size() || !Match(rule.match, withSuffix, tier, model))) continue;
         auto options = rule.forms;
         for (auto& option : options) {
             Replace(option, kTier, tier);
@@ -112,6 +126,34 @@ std::vector<std::wstring> Formatter::Candidates(Device device, View raw) const {
         return options;
     }
     return {std::wstring(text)};
+}
+
+std::wstring Formatter::Fit(Device device, View raw,
+                            const std::function<bool(const std::wstring&)>& fits) const {
+    const auto names = Candidates(device, raw);
+    for (const auto& name : names) {
+        if (fits(name)) return name;
+    }
+
+    const auto& last = names.back();
+    std::wstring tail = L"…";
+    for (size_t i = last.size(); i > 0;) {
+        const auto ch = last[--i];
+        if (ch >= 0xdc00 && ch <= 0xdfff) continue; // Never split a UTF-16 pair.
+        auto shorter = L"…" + last.substr(i);
+        if (!fits(shorter)) break;
+        tail = std::move(shorter);
+    }
+
+    // Prefer the whole model token if a long description would clip its digits.
+    const auto digit = last.find_last_of(L"0123456789");
+    if (digit != View::npos) {
+        const auto space = last.rfind(L' ', digit);
+        const auto start = space == View::npos ? 0 : space + 1;
+        const auto model = last.substr(start, last.find(L' ', digit) - start);
+        if (tail.find(model) == View::npos && fits(model)) return model;
+    }
+    return tail;
 }
 
 } // namespace hardware_name

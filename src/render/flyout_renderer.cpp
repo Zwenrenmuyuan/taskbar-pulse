@@ -229,32 +229,15 @@ void RenderEngine::DrawFlyoutContent(
 
         wchar_t buf[64]{};
 
-        auto fitModel = [&](hardware_name::Device device, const std::wstring& raw) -> std::wstring {
-            const auto names = m_names.Candidates(device, raw);
-            auto fits = [&](const std::wstring& name) {
-                return MeasureTextWidth(name.c_str(), m_fmtFlyCardLabel, false) <= modelRight - modelLeft;
-            };
-            for (const auto& name : names) {
-                if (fits(name)) return name;
-            }
-            // Preserve the identifying tail on unusually long or unknown names.
-            const auto& last = names.back();
-            std::wstring result = L"…";
-            for (size_t i = last.size(); i > 0;) {
-                --i;
-                if (i && IS_LOW_SURROGATE(last[i]) && IS_HIGH_SURROGATE(last[i - 1])) --i;
-                auto shorter = L"…" + last.substr(i);
-                if (!fits(shorter)) break;
-                result = std::move(shorter);
-            }
-            return result;
+        auto fitsModel = [&](const std::wstring& name) {
+            return MeasureTextWidth(name.c_str(), m_fmtFlyCardLabel, false) <= modelRight - modelLeft;
         };
         auto drawModel = [&](size_t slot, const wchar_t* label, const std::wstring& raw,
                              float y, bool hasTemp, double temp) {
             auto& model = m_models[slot];
             if (model.raw != raw) {
                 const auto device = slot == 0 ? hardware_name::Device::Cpu : hardware_name::Device::Gpu;
-                model = {raw, fitModel(device, raw)};
+                model = {raw, m_names.Fit(device, raw, fitsModel)};
             }
             if (slide == 0.0f && model.display != raw && !model.display.empty()) {
                 outHitMap.modelRects[slot] = toHitRect(pageOffX, modelLeft, y, modelRight, y + 16);

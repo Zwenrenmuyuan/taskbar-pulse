@@ -43,6 +43,7 @@ $sources = @(
     (Join-Path $root "src\app\menu_window.cpp"),
     (Join-Path $root "src\core\config.cpp"),
     (Join-Path $root "src\core\hardware_name\formatter.cpp"),
+    (Join-Path $root "src\core\hardware_name\overrides.cpp"),
     (Join-Path $root "src\core\hardware_name\rules.cpp"),
     (Join-Path $root "src\collectors\sensors.cpp"),
     (Join-Path $root "src\collectors\cpu_sensor.cpp"),

@@ -3,4 +3,5 @@
 IDI_APP_ICON ICON "app.ico"
 IDR_PAWNIO_AMD RCDATA "pawnio/AMDFamily17.bin"
 IDR_HARDWARE_NAMES RCDATA "hardware_names.json"
+IDR_HARDWARE_NAMES_V1 RCDATA "hardware_names.v1.json"
 1 24 "app.manifest"

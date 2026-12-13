@@ -1,7 +1,8 @@
 {
   "schemaVersion": 1,
-  "rulesVersion": 1,
+  "rulesVersion": 2,
   "stripPrefixes": ["AMD", "Intel", "NVIDIA GeForce", "NVIDIA", "GeForce"],
+  "stripGpuSuffixes": ["Laptop GPU"],
   "cpu": [
     { "match": "Ryzen {tier} {model}",      "forms": ["Ryzen {tier} {model}", "R{tier} {model}", "{model}"] },
     { "match": "Ryzen AI {tier} {model}",   "forms": ["Ryzen AI {tier} {model}", "AI {tier} {model}", "{model}"] },
