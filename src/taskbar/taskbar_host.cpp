@@ -390,10 +390,10 @@ void CALLBACK TaskbarHost::WinEventProc(
 
 TaskbarPlacement TaskbarHost::ComputePlacementForTaskbar(
     const TaskbarInfo& tb,
-    float widgetWidthDip,
-    float widgetMaxHeightDip,
+    const AppConfig& cfg,
     int offsetXDip,
-    const std::vector<HWND>& ownWindows) {
+    const std::vector<HWND>& ownWindows,
+    const WidgetLayout* dragLayout) {
     TaskbarPlacement p{};
     HWND hTaskbar = tb.hwndTaskbar;
     if (!hTaskbar || !IsWindow(hTaskbar)) return p;
@@ -437,12 +437,6 @@ TaskbarPlacement TaskbarHost::ComputePlacementForTaskbar(
         return p;
     }
 
-    // Compute pixel size respecting taskbar height
-    float maxHeightDip = std::max(28.0f, (static_cast<float>(tbH) / scale) - 6.0f);
-    float hDip = std::min(widgetMaxHeightDip, maxHeightDip);
-    int wPx = std::max(1, static_cast<int>(std::lround(widgetWidthDip * scale)));
-    int hPx = std::max(1, static_cast<int>(std::lround(hDip * scale)));
-
     int gapPx = static_cast<int>(std::lround(6.0f * scale));
     int edgePx = static_cast<int>(std::lround(4.0f * scale));
     int offsetPx = static_cast<int>(std::lround(static_cast<float>(offsetXDip) * scale));
@@ -453,7 +447,7 @@ TaskbarPlacement TaskbarHost::ComputePlacementForTaskbar(
         !m_layout.Read(hTaskbar, rcTb, dpi, occupiedRects)) return p;
 
     int rightBound = static_cast<int>(visibleTaskbar.right) - edgePx;
-    int defaultX = rightBound - wPx;
+    int defaultRight = rightBound;
     if (tb.isPrimary) {
         int trayLeft = rcTb.right - static_cast<int>(std::lround(150.0f * scale));
         if (tb.hwndTrayNotify && IsWindow(tb.hwndTrayNotify)) {
@@ -465,53 +459,37 @@ TaskbarPlacement TaskbarHost::ComputePlacementForTaskbar(
             }
         }
         rightBound = std::min(rightBound, trayLeft - 2);
-        defaultX = trayLeft - gapPx - wPx;
+        defaultRight = trayLeft - gapPx;
     }
 
     std::vector<HorizontalSpan> occupied;
     occupied.reserve(occupiedRects.size());
     for (const auto& rect : occupiedRects) occupied.push_back({ rect.left, rect.right });
 
-    auto freeX = FindFreeTaskbarPosition(visibleTaskbar.left + edgePx,
-        rightBound, wPx, defaultX + offsetPx, gapPx, std::move(occupied), &p.freeSpanPx);
-    // Keep the tray entry available when no safe interval fits. Do not overwrite
-    // the user's preferred offset: it should recover when the larger screen returns.
-    if (!freeX) return p;
-    int x = *freeX;
+    // Hold the grabbed layout until mouse-up. Automatic changes never write
+    // a narrower layout or a temporary offset back to preferences.
+    const auto layouts = dragLayout ? std::span<const WidgetLayout>(dragLayout, 1)
+                                    : WidgetLayouts(cfg.showGoldPrice);
+    const auto slot = FindTaskbarSlot(visibleTaskbar.left + edgePx, rightBound,
+        defaultRight + offsetPx, gapPx, std::move(occupied), layouts, cfg.style, scale);
+    if (!slot) return p;
 
+    p.freeSpanPx = slot->freeSpan;
+    p.layout = slot->layout;
+    p.layout.heightDip = std::clamp(tbH / scale - 6.0f, 28.0f, 40.0f);
+    const int hPx = static_cast<int>(std::lround(p.layout.heightDip * scale));
+    const int x = slot->x;
     int y = rcTb.top + (tbH - hPx) / 2;
 
     POINT ptClient = POINT{ x, y };
     MapWindowPoints(nullptr, hTaskbar, &ptClient, 1);
 
     p.shouldShow = true;
-    p.appliedOffsetXDip = static_cast<int>(std::lround((x - defaultX) / scale));
+    p.appliedOffsetXDip = static_cast<int>(std::lround((x + slot->width - defaultRight) / scale));
     p.ptWidget = POINT{ x, y };
     p.ptWidgetClient = ptClient;
-    p.szWidget = SIZE{ wPx, hPx };
+    p.szWidget = SIZE{ slot->width, hPx };
     return p;
-}
-
-TaskbarPlacement TaskbarHost::ComputePlacement(
-    float widgetWidthDip,
-    float widgetMaxHeightDip,
-    int offsetXDip,
-    HWND ownWidget,
-    HWND ownFlyout) {
-    RefreshHandles();
-    std::vector<HWND> ownWindows;
-    if (ownWidget) ownWindows.push_back(ownWidget);
-    if (ownFlyout) ownWindows.push_back(ownFlyout);
-
-    for (const auto& tb : m_taskbars) {
-        if (tb.isPrimary) {
-            return ComputePlacementForTaskbar(tb, widgetWidthDip, widgetMaxHeightDip, offsetXDip, ownWindows);
-        }
-    }
-    if (!m_taskbars.empty()) {
-        return ComputePlacementForTaskbar(m_taskbars.front(), widgetWidthDip, widgetMaxHeightDip, offsetXDip, ownWindows);
-    }
-    return {};
 }
 
 void TaskbarHost::EnsureAboveTaskbar(HWND taskbarHwnd, HWND ownWidget, HWND ownFlyout) {

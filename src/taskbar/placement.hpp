@@ -1,6 +1,8 @@
 #pragma once
 
+#include "taskbar/widget_layout.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -10,27 +12,36 @@ struct HorizontalSpan {
     int right;
 };
 
-// Pick the nearest position that fits entirely in a free interval. On success,
-// also return that interval if requested. All coordinates are screen pixels.
-inline std::optional<int> FindFreeTaskbarPosition(
-    int left, int right, int width, int preferredX, int gap,
-    std::vector<HorizontalSpan> occupied, HorizontalSpan* freeSpan = nullptr) {
-    if (width <= 0 || right - left < width) return std::nullopt;
+struct TaskbarSlot {
+    int x;
+    int width;
+    HorizontalSpan freeSpan;
+    WidgetLayout layout;
+};
+
+// Scan the gaps once. Prefer more information, then the nearest right edge
+// to the user's selection. Round each width exactly as it will be drawn.
+inline std::optional<TaskbarSlot> FindTaskbarSlot(
+    int left, int right, int preferredRight, int gap, std::vector<HorizontalSpan> occupied,
+    std::span<const WidgetLayout> layouts, VisualStyle style, float scale) {
     std::sort(occupied.begin(), occupied.end(), [](const auto& a, const auto& b) {
         return a.left < b.left;
     });
 
-    std::optional<int> best;
+    std::optional<TaskbarSlot> best;
     int64_t bestDistance = INT64_MAX;
     auto consider = [&](int begin, int end) {
-        if (end - begin < width) return;
-        int x = std::clamp(preferredX, begin, end - width);
-        int64_t distance = static_cast<int64_t>(x) - preferredX;
-        if (distance < 0) distance = -distance;
-        if (distance < bestDistance) {
-            best = x;
-            bestDistance = distance;
-            if (freeSpan) *freeSpan = {begin, end};
+        if (end <= begin || (best && end - begin < best->width)) return;
+        for (const auto& layout : layouts) {
+            const int width = static_cast<int>(std::lround(layout.Width(style) * scale));
+            if (width > end - begin || width <= 0) continue;
+            const int edge = std::clamp(preferredRight, begin + width, end);
+            const auto distance = std::abs(static_cast<int64_t>(edge) - preferredRight);
+            if (!best || width > best->width || (width == best->width && distance < bestDistance)) {
+                best = TaskbarSlot{edge - width, width, {begin, end}, layout};
+                bestDistance = distance;
+            }
+            break;
         }
     };
 

@@ -1,3 +1,5 @@
+param([string]$BuildDir = (Join-Path $PSScriptRoot "build"))
+
 $ErrorActionPreference = "Stop"
 
 # Preserve current session PATH (e.g. CI GITHUB_PATH) while appending fresh Machine/User PATH entries
@@ -14,8 +16,7 @@ foreach ($p in ($existingParts + $regParts)) {
 $env:Path = ($merged -join ';')
 
 $root = $PSScriptRoot
-$buildDir = Join-Path $root "build"
-New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
+$buildDir = (New-Item -ItemType Directory -Force -Path $BuildDir).FullName
 
 $resObj = Join-Path $buildDir "app.res"
 $outExe = Join-Path $buildDir "TaskbarMonitor.exe"
@@ -41,6 +42,8 @@ $sources = @(
     (Join-Path $root "src\app\flyout_window.cpp"),
     (Join-Path $root "src\app\menu_window.cpp"),
     (Join-Path $root "src\core\config.cpp"),
+    (Join-Path $root "src\core\hardware_name\formatter.cpp"),
+    (Join-Path $root "src\core\hardware_name\rules.cpp"),
     (Join-Path $root "src\collectors\sensors.cpp"),
     (Join-Path $root "src\collectors\cpu_sensor.cpp"),
     (Join-Path $root "src\collectors\gpu_sensor.cpp"),
@@ -64,6 +67,7 @@ $libs = @(
     "-ld3d12",
     "-ldcomp",
     "-ldwmapi",
+    "-lcomctl32",
     "-lwindowscodecs",
     "-liphlpapi",
     "-limm32",
@@ -72,6 +76,7 @@ $libs = @(
     "-ldxgi",
     "-lshell32",
     "-lole32",
+    "-lruntimeobject",
     "-loleaut32",
     "-luuid",
     "-ladvapi32",

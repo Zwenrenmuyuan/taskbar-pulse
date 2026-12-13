@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cwchar>
+#include "collectors/gold_price.hpp"
 #include "render/animator.hpp"
 #include "taskbar/taskbar_theme.hpp"
 
@@ -213,6 +214,15 @@ inline void PickTempBadgeColors(double tempC, const Palette& p, D2D1_COLOR_F& ou
     } else {
         outBg = p.badgeNeutralBg;
         outFg = p.badgeNeutralFg;
+    }
+}
+
+inline void FormatGoldTime(const GoldQuote& gold, wchar_t* buf, size_t cap) {
+    if (gold.cnyPerGram > 0.0 && gold.fetchSucceeded && gold.updatedLocal.wYear > 0) {
+        _snwprintf_s(buf, cap, _TRUNCATE, L"%02u:%02u",
+            static_cast<unsigned>(gold.updatedLocal.wHour), static_cast<unsigned>(gold.updatedLocal.wMinute));
+    } else {
+        wcscpy_s(buf, cap, gold.cnyPerGram > 0.0 && !gold.fetchSucceeded ? L"待更新" : L"--");
     }
 }
 

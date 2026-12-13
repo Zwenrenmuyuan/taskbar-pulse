@@ -12,6 +12,7 @@
 #include "collectors/sensors.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -54,7 +55,7 @@ inline bool DampDouble(double& current, double target, float speed, float dt, do
 
 inline constexpr int kCpuSegments = 10;
 inline constexpr int kGpuSegments = 9;
-inline constexpr int kSplitGpuSegments = 5;
+inline constexpr int kSplitSegments = 5;
 inline constexpr int kMemorySegments = 7;
 inline constexpr int kOverviewSegments = 24;
 
@@ -136,6 +137,42 @@ struct MetricAlerts {
     }
 };
 
+// The graph and its scale must use the same trailing samples, including
+// after the history buffer wraps.
+struct ChartScale {
+    static constexpr size_t kLoadSamples = 22;
+    static constexpr size_t kNetworkSamples = 28;
+    double cpu = 18.0;
+    double gpu = 18.0;
+    double network = 10240.0;
+
+    static ChartScale From(const HistoryBuffer& h, bool dual) {
+        ChartScale scale;
+        const size_t start = h.count - std::min(h.count, kLoadSamples);
+        auto loadPeak = [&](const auto& samples) {
+            float peak = 0;
+            for (size_t i = start; i < h.count; ++i)
+                peak = std::max(peak, h.GetOrdered(samples, i));
+            return std::clamp(peak * 1.35, 18.0, 100.0);
+        };
+        scale.cpu = loadPeak(h.cpu);
+        scale.gpu = loadPeak(h.gpu);
+        if (dual) scale.gpu = std::max(scale.gpu, loadPeak(h.igpu));
+        for (size_t i = h.count - std::min(h.count, kNetworkSamples); i < h.count; ++i) {
+            const double peak = std::max(h.GetOrdered(h.netDown, i), h.GetOrdered(h.netUp, i));
+            scale.network = std::max(scale.network, peak);
+        }
+        return scale;
+    }
+
+    bool Step(const ChartScale& target, float dt) {
+        bool moving = anim::DampDouble(cpu, target.cpu, 11.0f, dt, 0.15);
+        moving |= anim::DampDouble(gpu, target.gpu, 11.0f, dt, 0.15);
+        moving |= anim::DampDouble(network, target.network, 11.0f, dt, std::max(64.0, target.network * 0.005));
+        return moving;
+    }
+};
+
 struct AnimatedMetrics {
     bool initialized = false;
 
@@ -145,10 +182,7 @@ struct AnimatedMetrics {
     double vramPct = 0.0;
     double ramPct = 0.0;
 
-    // Smoothly damped chart vertical ceilings to avoid vertical snap on spikes
-    double cpuSparkCeil = 20.0;
-    double gpuSparkCeil = 20.0;
-    double netFlyoutMax = 10240.0;
+    ChartScale scale, targetScale;
 
     // 1.0 right after a new sample arrives -> smoothly settles to 0.0 (horizontal glide)
     float historySlide = 0.0f;
@@ -185,12 +219,14 @@ enum class FlyoutControl : int {
     SheetCloseBtn = 24,
     SegGpuIntegrated = 25,
     SegGpuHide = 26,
-    Count = 27,
+    SegRow2Auto = 27,
+    Count = 28,
 };
 
 struct FlyoutHitMap {
     RECT controls[static_cast<int>(FlyoutControl::Count)]{};
     RECT overviewRows[5]{}; // CPU, GPU, Mem, Net, optional integrated GPU
+    std::array<RECT, 3> modelRects{}; // CPU, primary GPU, integrated GPU
     RECT sheetCard{};
     RECT sheetListViewport{};
     std::vector<RECT> sheetItemRects;

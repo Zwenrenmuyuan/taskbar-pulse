@@ -147,11 +147,9 @@ AppConfig LoadConfigFromPath(const std::wstring& path) {
 
     int r2c1 = static_cast<int>(GetPrivateProfileIntW(
         kSection, L"Row2Col1Mode", static_cast<INT>(defaults.row2Col1), path.c_str()));
-    if (r2c1 == static_cast<int>(Row2Col1Mode::CpuFreq)) cfg.row2Col1 = Row2Col1Mode::CpuFreq;
-    else if (r2c1 == static_cast<int>(Row2Col1Mode::MemPct)) cfg.row2Col1 = Row2Col1Mode::MemPct;
-    else if (r2c1 == static_cast<int>(Row2Col1Mode::Hide)) cfg.row2Col1 = Row2Col1Mode::Hide;
-    else if (r2c1 == static_cast<int>(Row2Col1Mode::CpuTemp)) cfg.row2Col1 = Row2Col1Mode::CpuTemp;
-    else cfg.row2Col1 = defaults.row2Col1;
+    if (r2c1 >= 0 && r2c1 <= static_cast<int>(Row2Col1Mode::Auto)) {
+        cfg.row2Col1 = static_cast<Row2Col1Mode>(r2c1);
+    }
 
     const int gpuRow = GetPrivateProfileIntW(kSection, L"GpuRowMode", -1, path.c_str());
     if (gpuRow >= 0 && gpuRow <= static_cast<int>(GpuRowMode::Integrated)) {

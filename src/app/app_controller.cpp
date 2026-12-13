@@ -173,27 +173,6 @@ void SensorWorker::Run() {
 
 namespace {
 
-double ComputeWindowPeak(const HistoryBuffer& history, const std::array<float, HistoryBuffer::kCapacity>& arr) {
-    constexpr size_t kWindow = 22;
-    size_t n = std::min(history.count, kWindow);
-    size_t start = history.count - n;
-    double peak = 0.0;
-    for (size_t i = 0; i < n; ++i) {
-        peak = std::max(peak, static_cast<double>(history.GetOrdered(arr, start + i)));
-    }
-    return std::clamp(peak * 1.35, 18.0, 100.0);
-}
-
-double ComputeFlyoutNetMax(const HistoryBuffer& history) {
-    double peak = 10240.0;
-    for (size_t i = 0; i < history.count; ++i) {
-        peak = std::max(peak, static_cast<double>(std::max(
-            history.GetOrdered(history.netDown, i),
-            history.GetOrdered(history.netUp, i))));
-    }
-    return peak;
-}
-
 bool OverviewVisible(const AppState* app) {
     return app->flyoutVisible && app->flyoutAnim.settingsSlide < 1.0f;
 }
@@ -290,12 +269,6 @@ void StepAnimations(AppState* app) {
     const double targetIgpu = app->snap.igpu.hasUsage ? app->snap.igpu.percent : 0.0;
     const double targetVram = app->snap.gpu.hasVram ? app->snap.gpu.vramPercent : 0.0;
     const double targetRam = app->snap.ramPercent;
-    const double targetCpuCeil = ComputeWindowPeak(app->history, app->history.cpu);
-    double targetGpuCeil = ComputeWindowPeak(app->history, app->history.gpu);
-    if (app->snap.HasDualGpu()) {
-        targetGpuCeil = std::max(targetGpuCeil, ComputeWindowPeak(app->history, app->history.igpu));
-    }
-    const double targetNetMax = ComputeFlyoutNetMax(app->history);
 
     const bool first = !app->anim.initialized;
     if (first) {
@@ -305,39 +278,41 @@ void StepAnimations(AppState* app) {
         app->anim.vramPct = targetVram;
         app->anim.ramPct = targetRam;
     } else {
-        const bool bars = app->cfg.showMiniBars && std::any_of(app->widgets.begin(), app->widgets.end(),
-            [](const WidgetInstance& w) { return w.visible && !w.fullscreenPaused; });
+        bool bars = false, gpuBars = false, memoryBars = false;
+        for (const auto& w : app->widgets) {
+            const auto& layout = w.lastPlacement.layout;
+            if (!w.visible || w.fullscreenPaused || !layout.ShowsBars(app->cfg)) continue;
+            bars = true;
+            gpuBars |= layout.gpuX != 0;
+            memoryBars |= layout.memoryX != 0;
+        }
         const bool split = app->cfg.EffectiveGpuRow(dual) == GpuRowMode::Integrated;
-        barsMoving |= anim::DampMeter(app->anim.cpuPct, targetCpu, dt, bars ? anim::kCpuSegments : 0);
-        const int gpuSegments = split ? anim::kSplitGpuSegments : anim::kGpuSegments;
+        const int cpuSegments = memoryBars ? anim::kCpuSegments : anim::kSplitSegments;
+        barsMoving |= anim::DampMeter(app->anim.cpuPct, targetCpu, dt, bars ? cpuSegments : 0);
+        const int gpuSegments = split ? anim::kSplitSegments : anim::kGpuSegments;
         barsMoving |= anim::DampMeter(app->anim.gpuPct, targetGpu, dt,
-            bars && std::nearbyint(targetGpu) > 0 ? gpuSegments : 0);
+            gpuBars && std::nearbyint(targetGpu) > 0 ? gpuSegments : 0);
         barsMoving |= anim::DampMeter(app->anim.igpuPct, targetIgpu, dt,
-            bars && split && std::nearbyint(targetIgpu) > 0 ? gpuSegments : 0);
+            gpuBars && split && std::nearbyint(targetIgpu) > 0 ? gpuSegments : 0);
 
         // Shared values must follow the finest visible meter (24 ticks in
-        // the overview, 7 in the widget). Dual GPU rows show VRAM as text.
-        const int miniSegments = bars ? anim::kMemorySegments : 0;
-        const int vramSegments = std::nearbyint(targetVram) > 0 ? miniSegments : 0;
+        // the overview, 7 or 5 in the widget). Dual GPU rows show VRAM as text.
+        const int miniSegments = memoryBars ? anim::kMemorySegments : (bars ? anim::kSplitSegments : 0);
+        const int vramSegments = memoryBars && std::nearbyint(targetVram) > 0 ? anim::kMemorySegments : 0;
         const bool vram = anim::DampMeter(app->anim.vramPct, targetVram, dt,
             overview && !dual ? anim::kOverviewSegments : vramSegments);
         const bool ram = anim::DampMeter(app->anim.ramPct, targetRam, dt,
             overview ? anim::kOverviewSegments : miniSegments);
         metersMoving = ram || (!dual && vram);
-        barsMoving |= bars && (ram || vram);
+        barsMoving |= (bars && ram) || (memoryBars && vram);
     }
 
-    if (!app->anim.initialized || !overview) {
-        app->anim.cpuSparkCeil = targetCpuCeil;
-        app->anim.gpuSparkCeil = targetGpuCeil;
-        app->anim.netFlyoutMax = targetNetMax;
+    if (first || !overview) {
+        app->anim.scale = app->anim.targetScale;
         app->anim.historySlide = 0.0f;
         app->anim.initialized = true;
     } else {
-        chartsMoving |= anim::DampDouble(app->anim.cpuSparkCeil, targetCpuCeil, 11.0f, dt, 0.15);
-        chartsMoving |= anim::DampDouble(app->anim.gpuSparkCeil, targetGpuCeil, 11.0f, dt, 0.15);
-        double netEps = std::max(64.0, targetNetMax * 0.005);
-        chartsMoving |= anim::DampDouble(app->anim.netFlyoutMax, targetNetMax, 11.0f, dt, netEps);
+        chartsMoving |= app->anim.scale.Step(app->anim.targetScale, dt);
         chartsMoving |= anim::Damp(app->anim.historySlide, 0.0f, 18.0f, dt, 0.004f);
     }
 
@@ -377,7 +352,7 @@ void StepAnimations(AppState* app) {
         }
 
         const bool full = colorsMoving || temperatureMoving || hpMoving || ppMoving;
-        if (full || barsMoving) RenderWidget(app, w, !full);
+        if (full || (barsMoving && w.lastPlacement.layout.ShowsBars(app->cfg))) RenderWidget(app, w, !full);
     }
 
     // Flyout
@@ -448,15 +423,21 @@ LRESULT CALLBACK HostWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             const bool wasDual = app->snap.HasDualGpu();
             if (app->sensorWorker.FetchLatest(app->snap, app->history, app->lastSensorSeq)) {
                 const bool overview = OverviewVisible(app);
+                // Only new samples change the peaks. Animation frames interpolate the result.
+                app->anim.targetScale = ChartScale::From(app->history, app->snap.HasDualGpu());
                 if (hadPrev && app->history.count >= 2 && overview) {
                     app->anim.historySlide = 1.0f;
+                } else {
+                    app->anim.scale = app->anim.targetScale;
+                    app->anim.historySlide = 0.0f;
                 }
-                bool anyActive = false;
+                bool anyActive = false, anyVisible = false;
                 for (auto& w : app->widgets) {
-                    if (!w.fullscreenPaused) {
-                        RenderWidget(app, w);
-                        anyActive = true;
-                    }
+                    if (w.fullscreenPaused) continue;
+                    anyActive = true;
+                    if (!w.visible) continue;
+                    anyVisible = true;
+                    RenderWidget(app, w);
                 }
                 if (anyActive || app->widgets.empty()) {
                     UpdateTrayIcon(app, false);
@@ -465,8 +446,11 @@ LRESULT CALLBACK HostWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 if (overview || (app->flyoutVisible && wasDual != app->snap.HasDualGpu())) {
                     RenderAndPositionFlyout(app);
                 }
-                if (anyActive || app->flyoutVisible) {
+                if (anyVisible || app->flyoutVisible) {
                     RequestAnimationFrame(app);
+                } else {
+                    // Resume from the latest sample after hidden/fullscreen periods.
+                    app->anim.initialized = false;
                 }
             }
             return 0;
@@ -636,6 +620,10 @@ void ExecuteMenuCommand(AppState* app, UINT cmd) {
             break;
         case IDM_TOGGLE_BARS:
             app->cfg.showMiniBars = !app->cfg.showMiniBars;
+            changed = true;
+            break;
+        case IDM_ROW2_AUTO:
+            app->cfg.row2Col1 = Row2Col1Mode::Auto;
             changed = true;
             break;
         case IDM_ROW2_CPU_FREQ:

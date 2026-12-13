@@ -68,6 +68,27 @@ int main() {
             }
         }
     }
-    std::puts("PASS: animator damping, frame-rate independence, color and segmented meters");
+    // 6. An old spike must stop flattening the visible curve as soon as it scrolls out.
+    HistoryBuffer h;
+    assert(ChartScale::From(h, false).network == 10240);
+    h.count = ChartScale::kNetworkSamples;
+    h.netDown[0] = 1000000;
+    h.netUp[1] = 25000;
+    assert(ChartScale::From(h, false).network == 1000000);
+    ++h.count;
+    assert(ChartScale::From(h, false).network == 25000);
+
+    h = {};
+    h.count = h.kCapacity;
+    h.head = 5;
+    h.netUp[4] = 18000;       // newest
+    h.netDown[5] = 2000000;   // oldest
+    h.cpu[4] = 60;
+    h.gpu[5] = 97;
+    h.igpu[0] = 95;
+    auto scales = ChartScale::From(h, false);
+    assert(scales.network == 18000 && scales.cpu == 81 && scales.gpu == 18);
+    assert(ChartScale::From(h, true).gpu == 100);
+    std::puts("PASS: animator damping, colors, meters and visible chart ranges");
     return 0;
 }

@@ -88,6 +88,7 @@ FluentMenuSpec BuildSubmenuSpec(AppState* app, UINT subId) {
     } else if (subId == kSubRow2) {
         spec.cardWidthDip = 196.0f;
         spec.items = {
+            { IDM_ROW2_AUTO, false, false, false, MenuCheckStyle::Radio, cfg.row2Col1 == Row2Col1Mode::Auto, L"自动（温度优先）" },
             { IDM_ROW2_CPU_FREQ, false, false, false, MenuCheckStyle::Radio, cfg.row2Col1 == Row2Col1Mode::CpuFreq, L"显示 CPU 实时主频" },
             { IDM_ROW2_CPU_TEMP, false, false, false, MenuCheckStyle::Radio, cfg.row2Col1 == Row2Col1Mode::CpuTemp, L"显示 CPU 温度" },
             { IDM_ROW2_MEM_PCT, false, false, false, MenuCheckStyle::Radio, cfg.row2Col1 == Row2Col1Mode::MemPct, L"显示内存占用率" },

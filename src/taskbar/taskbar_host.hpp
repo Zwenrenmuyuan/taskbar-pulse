@@ -36,6 +36,7 @@ struct TaskbarPlacement {
     POINT ptWidget{};
     POINT ptWidgetClient{};
     SIZE szWidget{};
+    WidgetLayout layout{};
     HorizontalSpan freeSpanPx{};
     RECT rcTaskbar{};
     RECT rcMonitor{};
@@ -62,17 +63,10 @@ public:
 
     TaskbarPlacement ComputePlacementForTaskbar(
         const TaskbarInfo& tb,
-        float widgetWidthDip,
-        float widgetMaxHeightDip,
+        const AppConfig& cfg,
         int offsetXDip,
-        const std::vector<HWND>& ownWindows);
-
-    TaskbarPlacement ComputePlacement(
-        float widgetWidthDip,
-        float widgetMaxHeightDip,
-        int offsetXDip,
-        HWND ownWidget,
-        HWND ownFlyout);
+        const std::vector<HWND>& ownWindows,
+        const WidgetLayout* dragLayout = nullptr);
 
     void EnsureAboveTaskbar(HWND taskbarHwnd, HWND ownWidget, HWND ownFlyout);
     void EnsureAboveTaskbar(HWND ownWidget, HWND ownFlyout);

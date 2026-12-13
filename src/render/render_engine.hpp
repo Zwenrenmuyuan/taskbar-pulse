@@ -17,10 +17,12 @@
 #include <wrl/client.h>
 
 #include "core/config.hpp"
+#include "core/hardware_name/formatter.hpp"
 #include "collectors/gold_price.hpp"
 #include "collectors/sensors.hpp"
 #include "render/animator.hpp"
 #include "taskbar/taskbar_theme.hpp"
+#include "taskbar/widget_layout.hpp"
 #include <array>
 #include <vector>
 
@@ -78,15 +80,13 @@ public:
     bool Initialize();
     bool HasDComp() const { return m_dcompDevice != nullptr; }
 
-    WidgetDimensions MeasureWidget(const AppConfig& cfg, float maxHeightDip = 40.0f) const;
-
     bool RenderWidgetToWindow(
         HWND hwnd,
         POINT ptScreen,
         UINT dpi,
         const AppConfig& cfg,
         const SystemSnapshot& snap,
-        const HistoryBuffer& history,
+        const WidgetLayout& layout,
         const GoldQuote& gold,
         const AnimatedMetrics& anim,
         float hoverProgress,
@@ -187,12 +187,13 @@ private:
         const WidgetDimensions& dim,
         const AppConfig& cfg,
         const SystemSnapshot& snap,
-        const HistoryBuffer& history,
+        const WidgetLayout& layout,
         const GoldQuote& gold,
         const AnimatedMetrics& anim,
         float hoverProgress,
         float pressProgress,
-        TaskbarTone theme);
+        TaskbarTone theme,
+        bool barsOnly);
 
     void DrawFlyoutContent(
         ID2D1RenderTarget* rt,
@@ -235,6 +236,13 @@ private:
         const wchar_t* text,
         IDWriteTextFormat* fmt,
         bool tabularFigures);
+
+    struct ModelLabel {
+        std::wstring raw;
+        std::wstring display;
+    };
+    hardware_name::Formatter m_names;
+    std::array<ModelLabel, 3> m_models; // CPU, primary GPU, integrated GPU
 
     struct TextLayout {
         std::wstring text;
@@ -351,7 +359,8 @@ bool RenderEngine::RenderToDCompSurface(HWND hwnd, int widthPx, int heightPx, UI
         m_d2dDc->SetTransform(
             D2D1::Matrix3x2F::Scale(scale, scale) * D2D1::Matrix3x2F::Translation(pxX, pxY));
 
-        drawFn(m_d2dDc, m_dcompBrMain, m_dcompBrAux);
+        // Tell the painter the actual update type after any resize/device retry.
+        drawFn(m_d2dDc, m_dcompBrMain, m_dcompBrAux, dirty != nullptr);
 
         m_d2dDc->SetTransform(D2D1::Matrix3x2F::Identity());
         m_d2dDc->PopAxisAlignedClip();

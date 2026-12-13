@@ -39,7 +39,11 @@ int main() {
     assert(def.style == VisualStyle::Minimal);
     assert(def.theme == ThemeMode::Auto);
     assert(def.showMiniBars == true);
-    assert(def.row2Col1 == Row2Col1Mode::CpuTemp);
+    assert(def.row2Col1 == Row2Col1Mode::Auto);
+    assert(def.EffectiveCpuRow(true, true) == Row2Col1Mode::CpuTemp);
+    assert(def.EffectiveCpuRow(true, false) == Row2Col1Mode::CpuTemp);
+    assert(def.EffectiveCpuRow(false, true) == Row2Col1Mode::CpuFreq);
+    assert(def.EffectiveCpuRow(false, false) == Row2Col1Mode::Hide);
     assert(def.EffectiveGpuRow(true) == GpuRowMode::Integrated);
     assert(def.EffectiveGpuRow(false) == GpuRowMode::Temperature);
     assert(def.showGoldPrice == true);
@@ -78,6 +82,16 @@ int main() {
     assert(loaded.displayMode == DisplayTargetMode::Specific);
     assert(loaded.displayDevice == L"\\\\.\\DISPLAY2");
     assert(GetMonitorOffsetDip(loaded, false, L"\\\\.\\DISPLAY2") == 128);
+
+    // Legacy values 0..3 stay manual, even if the selected sensor is unavailable.
+    for (int value = 0; value <= 4; ++value) {
+        assert(WritePrivateProfileStringW(L"General", L"Row2Col1Mode", std::to_wstring(value).c_str(), resolved.c_str()));
+        auto cfg = LoadConfigFromPath(resolved);
+        assert(static_cast<int>(cfg.row2Col1) == value);
+        if (value < 4) assert(cfg.EffectiveCpuRow(false, false) == cfg.row2Col1);
+        SaveConfigToPath(cfg, resolved);
+        assert(LoadConfigFromPath(resolved).row2Col1 == cfg.row2Col1);
+    }
 
     // An old config that disabled the GPU second line keeps it hidden.
     assert(WritePrivateProfileStringW(L"General", L"GpuRowMode", nullptr, resolved.c_str()));

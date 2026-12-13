@@ -2,6 +2,7 @@
 
 #define IDI_APP_ICON 101
 #define IDR_PAWNIO_AMD 102
+#define IDR_HARDWARE_NAMES 103
 
 #define IDM_STYLE_CAPSULE     2001
 #define IDM_STYLE_MINIMAL     2002
@@ -13,6 +14,7 @@
 #define IDM_ROW2_MEM_PCT      2031
 #define IDM_ROW2_HIDE         2032
 #define IDM_ROW2_CPU_TEMP     2033
+#define IDM_ROW2_AUTO         2034
 #define IDM_GPU_TEMP          2040
 #define IDM_GPU_INTEGRATED    2041
 #define IDM_TOGGLE_GOLD       2042

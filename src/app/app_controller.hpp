@@ -134,7 +134,6 @@ struct WidgetInstance {
     int dragStartOffsetDip = 0;
     TaskbarInfo dragTaskbar{};
     std::vector<HWND> dragOwnWindows;
-    WidgetDimensions dragDim{};
 };
 
 struct AppState {
@@ -142,6 +141,8 @@ struct AppState {
     HICON hIcon = nullptr;
     HWND hwndHost = nullptr;
     HWND hwndFlyout = nullptr;
+    HWND hwndModelTips = nullptr;
+    std::array<std::wstring, 3> modelTipText;
     HWND hwndMenu = nullptr;
     HWND hwndSubmenu = nullptr;
     UINT msgTaskbarCreated = 0;

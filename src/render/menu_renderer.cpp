@@ -159,7 +159,7 @@ bool RenderEngine::RenderMenuToWindow(
 
     if (UsesDCompWindow(hwnd)) {
         SyncPopupWindowBounds(hwnd, ptWindowScreen, wPx, hPx);
-        return RenderToDCompSurface(hwnd, wPx, hPx, dpi, [&](ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brMain, ID2D1SolidColorBrush* brAux) {
+        return RenderToDCompSurface(hwnd, wPx, hPx, dpi, [&](ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brMain, ID2D1SolidColorBrush* brAux, bool) {
             DrawMenuContent(rt, brMain, brAux, dpi, cfg, spec, hoverIndex, openSubIndex, menuAnim, outItemRectsPx);
         });
     }

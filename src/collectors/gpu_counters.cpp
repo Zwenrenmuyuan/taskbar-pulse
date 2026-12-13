@@ -7,9 +7,33 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cwchar>
 #include <map>
 #include <string_view>
+
+#if __has_include(<d3dkmthk.h>)
+#include <d3dkmthk.h>
+#else
+// LLVM-MinGW ships the GDI imports without the Windows SDK's d3dkmthk.h.
+// Only the x64 adapter performance query is needed here.
+constexpr UINT KMTQAITYPE_ADAPTERPERFDATA = 62;
+struct D3DKMT_OPENADAPTERFROMLUID { LUID AdapterLuid; UINT hAdapter; };
+struct D3DKMT_CLOSEADAPTER { UINT hAdapter; };
+struct D3DKMT_QUERYADAPTERINFO {
+    UINT hAdapter, Type;
+    void* pPrivateDriverData;
+    UINT PrivateDriverDataSize;
+};
+struct D3DKMT_ADAPTER_PERFDATA {
+    UINT PhysicalAdapterIndex;
+    UINT64 MemoryFrequency, MaxMemoryFrequency, MaxMemoryFrequencyOC, MemoryBandwidth, PCIEBandwidth;
+    ULONG FanRPM, Power, Temperature;
+    UCHAR PowerStateOverride;
+};
+static_assert(sizeof(D3DKMT_QUERYADAPTERINFO) == 24 && sizeof(D3DKMT_ADAPTER_PERFDATA) == 64);
+static_assert(offsetof(D3DKMT_ADAPTER_PERFDATA, Temperature) == 56);
+#endif
 
 namespace {
 using Microsoft::WRL::ComPtr;
@@ -25,6 +49,34 @@ bool IsIntegrated(IDXGIAdapter1* adapter) {
     D3D12_FEATURE_DATA_ARCHITECTURE1 arch{};
     return SUCCEEDED(D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device))) &&
         SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE1, &arch, sizeof(arch))) && arch.UMA;
+}
+
+void ReadTemperature(LUID luid, GpuMetrics& card) {
+    // Resolve all three from GDI32 explicitly. Some MinGW import libraries
+    // also advertise the query and close functions under DXGI.
+    static const HMODULE gdi = GetModuleHandleW(L"gdi32.dll");
+    if (!gdi) return;
+    using Open = LONG (WINAPI*)(D3DKMT_OPENADAPTERFROMLUID*);
+    using Query = LONG (WINAPI*)(const D3DKMT_QUERYADAPTERINFO*);
+    using Close = LONG (WINAPI*)(const D3DKMT_CLOSEADAPTER*);
+    static const auto openAdapter = reinterpret_cast<Open>(GetProcAddress(gdi, "D3DKMTOpenAdapterFromLuid"));
+    static const auto queryAdapter = reinterpret_cast<Query>(GetProcAddress(gdi, "D3DKMTQueryAdapterInfo"));
+    static const auto closeAdapter = reinterpret_cast<Close>(GetProcAddress(gdi, "D3DKMTCloseAdapter"));
+    if (!openAdapter || !queryAdapter || !closeAdapter) return;
+
+    D3DKMT_OPENADAPTERFROMLUID adapter{luid, 0};
+    if (openAdapter(&adapter) < 0) return;
+
+    D3DKMT_ADAPTER_PERFDATA perf{}; // Physical adapter 0, matching the counter key.
+    D3DKMT_QUERYADAPTERINFO query{adapter.hAdapter, KMTQAITYPE_ADAPTERPERFDATA, &perf, sizeof(perf)};
+    const LONG status = queryAdapter(&query);
+    D3DKMT_CLOSEADAPTER close{adapter.hAdapter};
+    closeAdapter(&close);
+
+    // WDDM reports tenths of a degree. Some drivers succeed with an empty reading.
+    if (status < 0 || !perf.Temperature || perf.Temperature > 1500) return;
+    card.tempC = perf.Temperature / 10.0;
+    card.hasTemp = true;
 }
 } // namespace
 
@@ -74,7 +126,7 @@ void GpuCounters::Initialize(bool nvidiaReady, const std::wstring& nvidiaName) {
 
         wchar_t key[64]{};
         swprintf_s(key, L"luid_0x%08x_0x%08x_phys_0", static_cast<UINT>(d.AdapterLuid.HighPart), d.AdapterLuid.LowPart);
-        Adapter a{key, d.Description, d.DedicatedVideoMemory / kGiB};
+        Adapter a{key, d.Description, d.DedicatedVideoMemory / kGiB, d.AdapterLuid};
         bool hasCounters = std::any_of(measured.begin(), measured.end(),
             [&](const auto& name) { return SameKey(name, a.key); });
         if (!measured.empty() && !hasCounters) continue;
@@ -106,6 +158,7 @@ void GpuCounters::Poll(SystemSnapshot& out) {
     for (int i = 0; i < 2; ++i) {
         if (cards[i]->name.empty()) cards[i]->name = adapters[i]->name;
         if (!cards[i]->hasVram) cards[i]->vramTotalGb = adapters[i]->capacityGb;
+        if (!cards[i]->hasTemp && !adapters[i]->key.empty()) ReadTemperature(adapters[i]->luid, *cards[i]);
     }
     if (!m_query || PdhCollectQueryData(m_query) != ERROR_SUCCESS) return;
     Read(m_shared, [&](std::wstring_view name, double bytes) {

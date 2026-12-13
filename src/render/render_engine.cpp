@@ -114,6 +114,7 @@ bool RenderEngine::Initialize() {
 
     m_roundStroke = CreateRoundStrokeStyle(m_d2dFactory);
     CreateGoldIcon(m_d2dFactory, m_goldFaces);
+    m_names = hardware_name::Formatter::Load();
 
     const wchar_t* fontPrimary = L"Segoe UI Variable Text";
     auto makeFmt = [&](float size, DWRITE_FONT_WEIGHT weight, DWRITE_TEXT_ALIGNMENT align,

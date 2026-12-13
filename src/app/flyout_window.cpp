@@ -2,11 +2,35 @@
 #include "app/widget_window.hpp"
 #include "app/menu_window.hpp"
 #include "resource.h"
+#include <commctrl.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 
 namespace {
+
+void UpdateModelTips(AppState* app, const std::array<RECT, 3>& previous) {
+    if (!app->hwndModelTips) return;
+    const std::wstring* names[] = {&app->snap.cpuName, &app->snap.gpu.name, &app->snap.igpu.name};
+    const auto& rects = app->flyoutHitMap.modelRects;
+    for (size_t i = 0; i < rects.size(); ++i) {
+        auto& text = app->modelTipText[i];
+        if (EqualRect(&previous[i], &rects[i]) && (IsRectEmpty(&rects[i]) || text == *names[i])) continue;
+        TOOLINFOW tool{};
+        tool.cbSize = sizeof(tool);
+        tool.hwnd = app->hwndFlyout;
+        tool.uId = i + 1;
+        if (!IsRectEmpty(&previous[i]))
+            SendMessageW(app->hwndModelTips, TTM_DELTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
+        if (IsRectEmpty(&rects[i])) continue;
+        // Snapshots are replaced every sample. Keep the tooltip text stable.
+        text = *names[i];
+        tool.uFlags = TTF_SUBCLASS | TTF_TRANSPARENT;
+        tool.rect = rects[i];
+        tool.lpszText = text.data();
+        SendMessageW(app->hwndModelTips, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
+    }
+}
 
 void SetClickThrough(HWND hwnd, bool enabled) {
     if (!hwnd) return;
@@ -298,6 +322,7 @@ void HideFlyout(AppState* app, bool animate) {
         return;
     }
     app->flyoutVisible = false;
+    if (app->hwndModelTips) SendMessageW(app->hwndModelTips, TTM_POP, 0, 0);
     app->flyoutSheetOpen = false;
     app->flyoutSheetHoverIdx = -1;
     app->flyoutHoverRow = -1;
@@ -377,6 +402,7 @@ void RenderAndPositionFlyout(AppState* app, bool chartsOnly) {
     FlyoutDisplayOptions dispOpts;
     if (app->flyoutAnim.settingsSlide > 0.0f) dispOpts = BuildFlyoutDisplayOptions(app);
 
+    const auto previousModels = app->flyoutHitMap.modelRects;
     app->renderer.RenderFlyoutToWindow(
         app->hwndFlyout,
         POINT{ fx, fy },
@@ -394,6 +420,7 @@ void RenderAndPositionFlyout(AppState* app, bool chartsOnly) {
         app->flyoutSheetHoverIdx,
         app->flyoutHitMap,
         chartsOnly);
+    UpdateModelTips(app, previousModels);
 }
 
 void ShowFlyout(AppState* app, HWND anchorWidget) {
@@ -470,6 +497,14 @@ LRESULT CALLBACK FlyoutWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
     if (!app) return DefWindowProcW(hwnd, msg, wParam, lParam);
 
     switch (msg) {
+        case WM_CREATE: {
+            INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_BAR_CLASSES};
+            InitCommonControlsEx(&controls);
+            app->hwndModelTips = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, TOOLTIPS_CLASSW,
+                nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, CW_USEDEFAULT, CW_USEDEFAULT,
+                CW_USEDEFAULT, CW_USEDEFAULT, hwnd, nullptr, app->hInst, nullptr);
+            return 0;
+        }
         case WM_ERASEBKGND:
             return 1;
 
@@ -641,6 +676,9 @@ LRESULT CALLBACK FlyoutWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
                     break;
                 case FlyoutControl::SegRate2000:
                     ExecuteMenuCommand(app, IDM_RATE_2000);
+                    break;
+                case FlyoutControl::SegRow2Auto:
+                    ExecuteMenuCommand(app, IDM_ROW2_AUTO);
                     break;
                 case FlyoutControl::SegRow2Temp:
                     ExecuteMenuCommand(app, IDM_ROW2_CPU_TEMP);

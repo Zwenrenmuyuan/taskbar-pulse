@@ -19,6 +19,7 @@ enum class Row2Col1Mode : int {
     MemPct = 1,
     Hide = 2,
     CpuTemp = 3,
+    Auto = 4,
 };
 
 enum class DisplayTargetMode : int {
@@ -37,7 +38,12 @@ struct AppConfig {
     VisualStyle style = VisualStyle::Minimal;
     ThemeMode theme = ThemeMode::Auto;
     bool showMiniBars = true;
-    Row2Col1Mode row2Col1 = Row2Col1Mode::CpuTemp;
+    Row2Col1Mode row2Col1 = Row2Col1Mode::Auto;
+    Row2Col1Mode EffectiveCpuRow(bool hasTemp, bool hasFreq) const {
+        if (row2Col1 != Row2Col1Mode::Auto) return row2Col1;
+        if (hasTemp) return Row2Col1Mode::CpuTemp;
+        return hasFreq ? Row2Col1Mode::CpuFreq : Row2Col1Mode::Hide;
+    }
     GpuRowMode gpuRow = GpuRowMode::Integrated;
     GpuRowMode EffectiveGpuRow(bool dual) const {
         return !dual && gpuRow == GpuRowMode::Integrated ? GpuRowMode::Temperature : gpuRow;

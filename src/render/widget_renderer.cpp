@@ -6,14 +6,6 @@
 #include <cstdio>
 #include <cwchar>
 
-WidgetDimensions RenderEngine::MeasureWidget(const AppConfig& cfg, float maxHeightDip) const {
-    float h = std::clamp(maxHeightDip, 28.0f, 40.0f);
-    // S1 (B1-matched Swiss Icons + Segmented Ticks): compact 344 dip (+82 gold), Capsule adds 8 dip shell pad
-    float w = (cfg.style == VisualStyle::Capsule) ? 352.0f : 344.0f;
-    if (cfg.showGoldPrice) w += 82.0f;
-    return { w, h };
-}
-
 void RenderEngine::DrawWidgetContent(
     ID2D1RenderTarget* rt,
     ID2D1SolidColorBrush* brMain,
@@ -21,23 +13,19 @@ void RenderEngine::DrawWidgetContent(
     const WidgetDimensions& dim,
     const AppConfig& cfg,
     const SystemSnapshot& snap,
-    const HistoryBuffer& history,
+    const WidgetLayout& layout,
     const GoldQuote& gold,
     const AnimatedMetrics& anim,
     float hoverProgress,
     float pressProgress,
-    TaskbarTone theme) {
-    (void)history;
+    TaskbarTone theme,
+    bool barsOnly) {
     const bool light = theme.light;
     const bool capsule = (cfg.style == VisualStyle::Capsule);
     const Palette pal = MakeWidgetPalette(theme);
     const auto alerts = anim.initialized ? anim.alerts : MetricAlerts::From(snap);
-    const bool showBars = cfg.showMiniBars;
-    const float pad = capsule ? 4.0f : 0.0f;
-
-    IDWriteTextFormat* fmtLabel = capsule ? m_fmtLabel : m_fmtMinLabel;
-    IDWriteTextFormat* fmtValue = capsule ? m_fmtValue : m_fmtMinValue;
-    IDWriteTextFormat* fmtSubVal = m_fmtMinSubVal;
+    const bool showBars = layout.ShowsBars(cfg);
+    const float pad = WidgetLayout::Padding(cfg.style);
 
     const float hoverT = std::clamp(hoverProgress, 0.0f, 1.0f);
     const float pressT = std::clamp(pressProgress, 0.0f, 1.0f);
@@ -83,70 +71,106 @@ void RenderEngine::DrawWidgetContent(
         }
     }
 
-    // Whisper-quiet short hairline dividers separating each metric group
+    struct ColBox { float x; float w; };
+    const ColBox cpu{pad + 8.0f, 65.0f};
+    const ColBox gpu{pad + layout.gpuX, 59.0f};
+    const ColBox memory{pad + layout.memoryX, layout.networkX - layout.memoryX - 14.0f};
+    const bool summary = !layout.memoryX;
+    const auto mode = cfg.EffectiveGpuRow(snap.HasDualGpu());
+    const auto cpuSigCol = AlertColor(alerts.cpu, pal.accentCpu, pal);
+    const auto gpuSigCol = AlertColor(alerts.gpu, pal.accentGpu, pal);
+
+    // A partial frame needs the background and the meters, but no text,
+    // number formatting, icons or separators. The surface clips the strip.
+    if (showBars) {
+        const float barH = 2.6f;
+        const float y = dim.heightDip - barH - (capsule ? 3.2f : 2.6f);
+        auto meter = [&](ColBox c, double value, int segments, D2D1_COLOR_F color) {
+            DrawSegmentedMeter(rt, c.x, y, c.w, barH, value, segments, pal.trackBg, color,
+                brMain, segments == anim::kSplitSegments ? 1.5f : 1.6f);
+        };
+        auto pair = [&](ColBox c, double a, D2D1_COLOR_F ca, double b, D2D1_COLOR_F cb, int segments) {
+            const float gap = segments == anim::kSplitSegments ? 5.0f : 6.0f;
+            const float half = (c.w - gap) * 0.5f;
+            meter({c.x, half}, a, segments, ca);
+            meter({c.x + half + gap, half}, b, segments, cb);
+        };
+        // Whole-number readouts should clear immediately at zero.
+        auto whole = [&](bool valid, double value, double animated) {
+            return valid && std::nearbyint(value) > 0 ? (anim.initialized ? animated : value) : 0.0;
+        };
+        const double cpuPct = anim.initialized ? anim.cpuPct : snap.cpuPercent;
+        const double ramPct = anim.initialized ? anim.ramPct : snap.ramPercent;
+        const auto ramColor = AlertColor(alerts.ram, pal.accentRam, pal);
+        if (summary) {
+            pair(cpu, cpuPct, cpuSigCol, ramPct, ramColor, anim::kSplitSegments);
+        } else {
+            meter(cpu, cpuPct, anim::kCpuSegments, cpuSigCol);
+            const double vram = whole(snap.gpu.hasVram, snap.gpu.vramPercent, anim.vramPct);
+            const auto color = snap.gpu.hasVram ? AlertColor(alerts.vram, pal.accentVram, pal) : pal.muted;
+            pair(memory, vram, color, ramPct, ramColor, anim::kMemorySegments);
+        }
+        if (layout.gpuX) {
+            const double pct = whole(snap.gpu.hasUsage, snap.gpu.percent, anim.gpuPct);
+            if (mode == GpuRowMode::Integrated) {
+                const double igpu = whole(snap.igpu.hasUsage, snap.igpu.percent, anim.igpuPct);
+                const auto color = AlertColor(AlertMix::Load(snap.igpu.percent), pal.accentCpu, pal);
+                pair(gpu, pct, gpuSigCol, igpu, color, anim::kSplitSegments);
+            } else {
+                meter(gpu, pct, anim::kGpuSegments, gpuSigCol);
+            }
+        }
+    }
+    if (barsOnly) return;
+
+    IDWriteTextFormat* fmtLabel = capsule ? m_fmtLabel : m_fmtMinLabel;
+    IDWriteTextFormat* fmtValue = capsule ? m_fmtValue : m_fmtMinValue;
+    IDWriteTextFormat* fmtSubVal = m_fmtMinSubVal;
     brMain->SetColor(pal.divider);
-    const float divX[3] = { pad + 79.5f, pad + 152.5f, pad + 266.5f };
-    for (float dx : divX) {
+    for (float x : {layout.gpuX, layout.memoryX, layout.networkX, layout.goldX}) {
+        if (!x) continue;
+        const float dx = pad + x - 7.5f;
         rt->DrawLine(D2D1::Point2F(dx, 9.0f), D2D1::Point2F(dx, dim.heightDip - 9.0f), brMain, 1.0f);
     }
-    if (cfg.showGoldPrice) {
-        rt->DrawLine(D2D1::Point2F(pad + 341.5f, 9.0f), D2D1::Point2F(pad + 341.5f, dim.heightDip - 9.0f), brMain, 1.0f);
-    }
-
-    // S1 column geometry (B1-matched compact icons + segmented ticks)
-    struct ColBox { float x; float w; };
-    const ColBox cols[4] = {
-        { pad + 8.0f, 65.0f },   // CPU: 8..73
-        { pad + 87.0f, 59.0f },  // GPU: 87..146
-        { pad + 160.0f, 100.0f },// VRAM & RAM: 160..260
-        { pad + 274.0f, 61.0f }, // Network: 274..335
-    };
 
     const float rowH = 14.0f;
-    const float yRow1 = showBars ? 3.0f : 5.0f;
-    const float yRow2 = showBars ? 17.5f : 20.5f;
+    const float shrink = (40.0f - dim.heightDip) * 0.5f;
+    const float yRow1 = std::max(0.0f, (showBars ? 3.0f : 5.0f) - shrink);
+    const float yRow2 = std::min(dim.heightDip - rowH, (showBars ? 17.5f : 20.5f) - shrink);
     const float yCenter = (dim.heightDip - rowH) * 0.5f;
-    const float barH = 2.6f;
-    const float yBar = dim.heightDip - barH - (capsule ? 3.2f : 2.6f);
-
-    const double dispCpuPct = anim.initialized ? anim.cpuPct : snap.cpuPercent;
-    // GPU and VRAM display whole percentages. Clear their meters as soon as
-    // the readout reaches zero, including while an earlier reading fades out.
-    const double dispGpuPct = (snap.gpu.hasUsage && std::nearbyint(snap.gpu.percent) > 0.0)
-        ? (anim.initialized ? anim.gpuPct : snap.gpu.percent) : 0.0;
-    const double dispVramPct = (snap.gpu.hasVram && std::nearbyint(snap.gpu.vramPercent) > 0.0)
-        ? (anim.initialized ? anim.vramPct : snap.gpu.vramPercent) : 0.0;
-    const double dispRamPct = anim.initialized ? anim.ramPct : snap.ramPercent;
+    const float singleRowY = showBars ? yCenter - 3.0f : yCenter;
 
     wchar_t valBuf[48]{};
 
-    // ---- Col 1: CPU (Micro chip icon in Teal + neutral bold readout + 10-seg B1 ticks) ----
+    // CPU, paired with RAM in the smallest layouts.
     {
-        const auto& c = cols[0];
+        const auto& c = cpu;
         D2D1_COLOR_F cpuCol = AlertColor(alerts.cpu, pal.labelStrong, pal);
-        D2D1_COLOR_F cpuSigCol = AlertColor(alerts.cpu, pal.accentCpu, pal);
-
-        bool hasRow2 = (cfg.row2Col1 != Row2Col1Mode::Hide);
-        float r1y = hasRow2 ? yRow1 : (showBars ? 10.0f : yCenter);
-
-        brMain->SetColor(cpuSigCol);
-        DrawCpuIcon(rt, m_roundStroke, c.x + 5.5f, r1y + rowH * 0.5f, brMain, 0.84f);
+        const auto row = summary ? Row2Col1Mode::MemPct : cfg.EffectiveCpuRow(snap.hasCpuTemp, snap.hasCpuFreq);
+        const float r1y = row == Row2Col1Mode::Hide ? singleRowY : yRow1;
+        if (summary) {
+            brAux->SetColor(pal.label);
+            DrawTextFormatted(rt, L"CPU", fmtLabel, D2D1::RectF(c.x, r1y, c.x + 23, r1y + rowH), brAux, false);
+        } else {
+            brMain->SetColor(cpuSigCol);
+            DrawCpuIcon(rt, m_roundStroke, c.x + 5.5f, r1y + rowH * 0.5f, brMain, 0.84f);
+        }
 
         _snwprintf_s(valBuf, _countof(valBuf), _TRUNCATE, L"%.1f%%", snap.cpuPercent);
         brMain->SetColor(cpuCol);
         DrawTextFormatted(rt, valBuf, fmtValue, D2D1::RectF(c.x + 13.0f, r1y, c.x + c.w, r1y + rowH), brMain, true);
 
         brAux->SetColor(pal.muted);
-        if (cfg.row2Col1 == Row2Col1Mode::CpuFreq) {
+        if (row == Row2Col1Mode::CpuFreq) {
             DrawTextFormatted(rt, L"CPU", fmtLabel, D2D1::RectF(c.x, yRow2, c.x + 28.0f, yRow2 + rowH), brAux, false);
             if (snap.hasCpuFreq) {
-                _snwprintf_s(valBuf, _countof(valBuf), _TRUNCATE, L"%.2fG", snap.cpuFreqGhz);
+                _snwprintf_s(valBuf, _countof(valBuf), _TRUNCATE, L"%.2f GHz", snap.cpuFreqGhz);
             } else {
                 wcscpy_s(valBuf, L"--");
             }
             brMain->SetColor(pal.label);
             DrawTextFormatted(rt, valBuf, fmtSubVal, D2D1::RectF(c.x + 24.0f, yRow2, c.x + c.w, yRow2 + rowH), brMain, true);
-        } else if (cfg.row2Col1 == Row2Col1Mode::CpuTemp) {
+        } else if (row == Row2Col1Mode::CpuTemp) {
             DrawTextFormatted(rt, L"CPU", fmtLabel, D2D1::RectF(c.x, yRow2, c.x + 28.0f, yRow2 + rowH), brAux, false);
             if (snap.hasCpuTemp) {
                 _snwprintf_s(valBuf, _countof(valBuf), _TRUNCATE, L"%.0f°C", snap.cpuTempC);
@@ -158,27 +182,21 @@ void RenderEngine::DrawWidgetContent(
                 : pal.label;
             brMain->SetColor(tempCol);
             DrawTextFormatted(rt, valBuf, fmtSubVal, D2D1::RectF(c.x + 24.0f, yRow2, c.x + c.w, yRow2 + rowH), brMain, true);
-        } else if (cfg.row2Col1 == Row2Col1Mode::MemPct) {
-            DrawTextFormatted(rt, L"占存", fmtLabel, D2D1::RectF(c.x, yRow2, c.x + 28.0f, yRow2 + rowH), brAux, false);
-            _snwprintf_s(valBuf, _countof(valBuf), _TRUNCATE, L"%.1f%%", snap.ramPercent);
+        } else if (row == Row2Col1Mode::MemPct) {
+            brAux->SetColor(pal.label);
+            DrawTextFormatted(rt, L"内存", fmtLabel, D2D1::RectF(c.x, yRow2, c.x + 23, yRow2 + rowH), brAux, false);
+            _snwprintf_s(valBuf, _countof(valBuf), _TRUNCATE, summary ? L"%.0f%%" : L"%.1f%%", snap.ramPercent);
             brMain->SetColor(AlertColor(alerts.ram, pal.labelStrong, pal));
-            DrawTextFormatted(rt, valBuf, fmtSubVal, D2D1::RectF(c.x + 24.0f, yRow2, c.x + c.w, yRow2 + rowH), brMain, true);
-        }
-
-        if (showBars) {
-            DrawSegmentedMeter(rt, c.x, yBar, c.w, barH, dispCpuPct, anim::kCpuSegments, pal.trackBg, cpuSigCol, brMain, 1.6f);
+            DrawTextFormatted(rt, valBuf, summary ? fmtValue : fmtSubVal, D2D1::RectF(c.x + 24.0f, yRow2, c.x + c.w, yRow2 + rowH), brMain, true);
         }
     }
 
-    // ---- Col 2: GPU (Micro GPU icon in Cobalt + neutral bold readout + 9-seg B1 ticks) ----
-    {
-        const auto& c = cols[1];
+    // GPU
+    if (layout.gpuX) {
+        const auto& c = gpu;
         D2D1_COLOR_F gpuCol = AlertColor(alerts.gpu, pal.labelStrong, pal);
-        D2D1_COLOR_F gpuSigCol = AlertColor(alerts.gpu, pal.accentGpu, pal);
-
-        const auto mode = cfg.EffectiveGpuRow(snap.HasDualGpu());
         const bool hasTemp = mode == GpuRowMode::Temperature && snap.gpu.hasTemp;
-        float r1y = hasTemp ? yRow1 : (showBars ? 10.0f : yCenter);
+        float r1y = hasTemp ? yRow1 : singleRowY;
 
         if (mode == GpuRowMode::Integrated) {
             auto drawCard = [&](float y, const wchar_t* label, const GpuMetrics& card, D2D1_COLOR_F color) {
@@ -191,14 +209,6 @@ void RenderEngine::DrawWidgetContent(
             };
             drawCard(yRow1, L"独显", snap.gpu, gpuCol);
             drawCard(yRow2, L"核显", snap.igpu, AlertColor(AlertMix::Load(snap.igpu.percent), pal.labelStrong, pal));
-            if (showBars) {
-                const float half = (c.w - 5.0f) / 2;
-                const auto color = AlertColor(AlertMix::Load(snap.igpu.percent), pal.accentCpu, pal);
-                const double pct = snap.igpu.hasUsage && std::nearbyint(snap.igpu.percent) > 0
-                    ? (anim.initialized ? anim.igpuPct : snap.igpu.percent) : 0;
-                DrawSegmentedMeter(rt, c.x, yBar, half, barH, dispGpuPct, anim::kSplitGpuSegments, pal.trackBg, gpuSigCol, brMain, 1.5f);
-                DrawSegmentedMeter(rt, c.x + half + 5, yBar, half, barH, pct, anim::kSplitGpuSegments, pal.trackBg, color, brMain, 1.5f);
-            }
         } else {
             brMain->SetColor(snap.gpu.hasUsage ? gpuSigCol : pal.muted);
             DrawGpuIcon(rt, m_roundStroke, c.x + 5.5f, r1y + rowH * 0.5f, brMain, 0.86f);
@@ -218,25 +228,16 @@ void RenderEngine::DrawWidgetContent(
                 brMain->SetColor(AlertColor(alerts.gpuTemp, pal.label, pal));
                 DrawTextFormatted(rt, valBuf, fmtSubVal, D2D1::RectF(c.x + 24.0f, yRow2, c.x + c.w, yRow2 + rowH), brMain, true);
             }
-
-            if (showBars) {
-                DrawSegmentedMeter(rt, c.x, yBar, c.w, barH, dispGpuPct, anim::kGpuSegments,
-                    pal.trackBg, gpuSigCol, brMain, 1.6f);
-            }
         }
     }
 
-    // ---- Col 3: VRAM & RAM (Dual 7+7 Indigo & Sky B1 segmented ticks) ----
-    {
-        const auto& c = cols[2];
+    // VRAM and RAM
+    if (layout.memoryX) {
+        const auto& c = memory;
         D2D1_COLOR_F vramCol = snap.gpu.hasVram
             ? AlertColor(alerts.vram, pal.labelStrong, pal)
             : pal.label;
         D2D1_COLOR_F ramCol = AlertColor(alerts.ram, pal.labelStrong, pal);
-        D2D1_COLOR_F vramSigCol = snap.gpu.hasVram
-            ? AlertColor(alerts.vram, pal.accentVram, pal)
-            : pal.muted;
-        D2D1_COLOR_F ramSigCol = AlertColor(alerts.ram, pal.accentRam, pal);
 
         auto drawDualMemRow = [&](float rowY, const wchar_t* label, bool hasVal, double usedGb, double pct, const D2D1_COLOR_F& col) {
             brAux->SetColor(pal.label);
@@ -248,11 +249,9 @@ void RenderEngine::DrawWidgetContent(
             }
             wchar_t pctBuf[16]{};
             _snwprintf_s(pctBuf, _countof(pctBuf), _TRUNCATE, L"%.0f%%", pct);
-            float pctW = MeasureTextWidth(pctBuf, fmtValue, true);
-
-            _snwprintf_s(valBuf, _countof(valBuf), _TRUNCATE, L"%.1fG", usedGb);
-            float subRight = c.x + c.w - pctW - 4.0f;
-            if (subRight > c.x + 26.0f) {
+            if (c.w >= 100.0f) {
+                const float subRight = c.x + c.w - MeasureTextWidth(pctBuf, fmtValue, true) - 4.0f;
+                _snwprintf_s(valBuf, _countof(valBuf), _TRUNCATE, L"%.1fG", usedGb);
                 brAux->SetColor(pal.muted);
                 DrawTextFormatted(rt, valBuf, m_fmtMinSub, D2D1::RectF(c.x + 24.0f, rowY + 0.3f, subRight, rowY + rowH + 0.3f), brAux, true);
             }
@@ -262,19 +261,11 @@ void RenderEngine::DrawWidgetContent(
 
         drawDualMemRow(yRow1, L"显存", snap.gpu.hasVram, snap.gpu.vramUsedGb, snap.gpu.vramPercent, vramCol);
         drawDualMemRow(yRow2, L"内存", true, snap.ramUsedGb, snap.ramPercent, ramCol);
-
-        if (showBars) {
-            const float halfW = (c.w - 6.0f) * 0.5f;
-            DrawSegmentedMeter(rt, c.x, yBar, halfW, barH, dispVramPct, anim::kMemorySegments,
-                pal.trackBg, vramSigCol, brMain, 1.6f);
-            DrawSegmentedMeter(rt, c.x + halfW + 6.0f, yBar, halfW, barH, dispRamPct, anim::kMemorySegments,
-                pal.trackBg, ramSigCol, brMain, 1.6f);
-        }
     }
 
-    // ---- Col 4: Network Up & Down (Restrained Cobalt/Emerald arrows + neutral speeds) ----
-    {
-        const auto& c = cols[3];
+    // Network
+    if (layout.networkX) {
+        const ColBox c{pad + layout.networkX, 61.0f};
         float arrowX = c.x + 3.5f;
 
         bool upHigh = snap.netUpBps >= 20480.0;
@@ -298,9 +289,9 @@ void RenderEngine::DrawWidgetContent(
         DrawTextFormatted(rt, valBuf, fmtValue, D2D1::RectF(c.x + 10.0f, yRow2, c.x + c.w, yRow2 + rowH), brMain, true);
     }
 
-    // ---- Col 5: International Gold (Warm gold ingot micro-icon + neutral price + time) ----
-    if (cfg.showGoldPrice) {
-        const float x = pad + 349.0f;
+    // Gold price
+    if (layout.goldX) {
+        const float x = pad + layout.goldX;
         const float w = 70.0f;
 
         brMain->SetColor(pal.muted);
@@ -316,15 +307,7 @@ void RenderEngine::DrawWidgetContent(
 
         brAux->SetColor(pal.muted);
         DrawTextFormatted(rt, L"元/克", fmtLabel, D2D1::RectF(x, yRow2, x + 32.0f, yRow2 + rowH), brAux, false);
-        if (gold.cnyPerGram > 0.0 && gold.fetchSucceeded && gold.updatedLocal.wYear > 0) {
-            _snwprintf_s(valBuf, _countof(valBuf), _TRUNCATE, L"%02u:%02u",
-                static_cast<unsigned>(gold.updatedLocal.wHour),
-                static_cast<unsigned>(gold.updatedLocal.wMinute));
-        } else if (gold.cnyPerGram > 0.0 && !gold.fetchSucceeded) {
-            wcscpy_s(valBuf, L"待更新");
-        } else {
-            wcscpy_s(valBuf, L"--");
-        }
+        FormatGoldTime(gold, valBuf, _countof(valBuf));
         brMain->SetColor(pal.muted);
         DrawTextFormatted(rt, valBuf, fmtSubVal, D2D1::RectF(x + 30.0f, yRow2, x + w, yRow2 + rowH), brMain, true);
     }
@@ -336,24 +319,23 @@ bool RenderEngine::RenderWidgetToWindow(
     UINT dpi,
     const AppConfig& cfg,
     const SystemSnapshot& snap,
-    const HistoryBuffer& history,
+    const WidgetLayout& layout,
     const GoldQuote& gold,
     const AnimatedMetrics& anim,
     float hoverProgress,
     float pressProgress,
     TaskbarTone theme,
     bool barsOnly) {
-    WidgetDimensions dim = MeasureWidget(cfg);
+    const WidgetDimensions dim{layout.Width(cfg.style), layout.heightDip};
     float scale = static_cast<float>(dpi) / 96.0f;
     int wPx = std::max(1, static_cast<int>(std::lround(dim.widthDip * scale)));
     int hPx = std::max(1, static_cast<int>(std::lround(dim.heightDip * scale)));
 
     if (UsesDCompWindow(hwnd)) {
-        // All mini bars are in the bottom strip, ending at x=260 + capsule padding.
-        const RECT bars{0, static_cast<LONG>(std::floor((dim.heightDip - 7.0f) * scale)),
-                        static_cast<LONG>(std::ceil(265.0f * scale)), hPx};
-        return RenderToDCompSurface(hwnd, wPx, hPx, dpi, [&](ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brMain, ID2D1SolidColorBrush* brAux) {
-            DrawWidgetContent(rt, brMain, brAux, dim, cfg, snap, history, gold, anim, hoverProgress, pressProgress, theme);
+        const RECT bars{0, static_cast<LONG>(std::floor((dim.heightDip - 6.0f) * scale)),
+                        layout.networkX ? static_cast<LONG>(std::ceil(layout.networkX * scale)) : wPx, hPx};
+        return RenderToDCompSurface(hwnd, wPx, hPx, dpi, [&](ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brMain, ID2D1SolidColorBrush* brAux, bool partial) {
+            DrawWidgetContent(rt, brMain, brAux, dim, cfg, snap, layout, gold, anim, hoverProgress, pressProgress, theme, partial);
         }, barsOnly ? &bars : nullptr);
     }
 
@@ -362,7 +344,7 @@ bool RenderEngine::RenderWidgetToWindow(
     ID2D1RenderTarget* rt = m_widgetTarget.rt;
     rt->BeginDraw();
     rt->Clear(D2D1::ColorF(0, 0, 0, 0));
-    DrawWidgetContent(rt, m_widgetTarget.brMain, m_widgetTarget.brAux, dim, cfg, snap, history, gold, anim, hoverProgress, pressProgress, theme);
+    DrawWidgetContent(rt, m_widgetTarget.brMain, m_widgetTarget.brAux, dim, cfg, snap, layout, gold, anim, hoverProgress, pressProgress, theme, false);
     if (FAILED(rt->EndDraw())) return false;
     return hwnd ? PresentWicToWindow(hwnd, ptScreen, m_widgetTarget.bitmap, wPx, hPx) : true;
 }

@@ -22,6 +22,7 @@ private:
         std::wstring key;
         std::wstring name;
         double capacityGb = 0;
+        LUID luid{};
     };
 
     PDH_HQUERY m_query = nullptr;

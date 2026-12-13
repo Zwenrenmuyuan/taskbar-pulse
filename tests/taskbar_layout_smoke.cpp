@@ -19,10 +19,15 @@ int main() {
                     rect.left, rect.top, rect.right, rect.bottom);
             }
             TaskbarHost host;
+            host.RefreshHandles();
+            AppConfig cfg;
+            cfg.style = VisualStyle::Capsule;
+            auto targets = host.ResolveTargetTaskbars(cfg);
+            if (targets.empty() || targets.front().hwndTaskbar != taskbar) return 2;
             for (int offset : {0, 242, -800}) {
                 TaskbarPlacement placement;
                 for (int retry = 0; retry < 50; ++retry) {
-                    placement = host.ComputePlacement(434, 40, offset, nullptr, nullptr);
+                    placement = host.ComputePlacementForTaskbar(targets.front(), cfg, offset, {});
                     if (placement.shouldShow) break;
                     Sleep(100);
                 }

@@ -53,7 +53,7 @@ void DrawMicroBarHistogram(
     const D2D1_COLOR_F& baseColor,
     float slideOffset = 0.0f) {
     if (!rt || !brush) return;
-    constexpr size_t kBars = 22;
+    constexpr size_t kBars = ChartScale::kLoadSamples;
     const float w = rect.right - rect.left;
     const float h = rect.bottom - rect.top;
     if (w <= 4.0f || h <= 4.0f) return;
@@ -130,7 +130,7 @@ void DrawSparkline(
     const float h = rect.bottom - rect.top;
     if (w <= 2.0f || h <= 2.0f) return;
 
-    constexpr size_t kWindow = 28;
+    constexpr size_t kWindow = ChartScale::kNetworkSamples;
     const size_t n = std::min(count, kWindow);
     const size_t start = (count > n) ? (count - n) : 0;
     const size_t offset = kWindow - n;

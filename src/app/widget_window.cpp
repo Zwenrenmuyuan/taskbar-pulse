@@ -57,8 +57,8 @@ void RenderWidget(AppState* app, WidgetInstance& w, bool barsOnly) {
         w.lastPlacement.dpi,
         app->cfg,
         app->snap,
-        app->history,
-        app->goldPrice.Snapshot(),
+        w.lastPlacement.layout,
+        w.lastPlacement.layout.goldX ? app->goldPrice.Snapshot() : GoldQuote{},
         app->anim,
         w.hoverProgress,
         w.pressProgress,
@@ -149,7 +149,6 @@ void SyncWidgetPlacement(AppState* app, bool forceRender) {
     }
 
     std::vector<HWND> ownWindows = CollectOwnWindows(app);
-    WidgetDimensions dim = app->renderer.MeasureWidget(app->cfg);
     const bool needsBackground = app->cfg.style == VisualStyle::Minimal || app->cfg.theme == ThemeMode::Auto;
     bool anyResumedFromFullscreen = false;
 
@@ -165,7 +164,7 @@ void SyncWidgetPlacement(AppState* app, bool forceRender) {
 
         int offsetDip = GetMonitorOffsetDip(app->cfg, tb.isPrimary, tb.deviceName);
         TaskbarPlacement p = app->host.ComputePlacementForTaskbar(
-            tb, dim.widthDip, dim.heightDip, offsetDip, ownWindows);
+            tb, app->cfg, offsetDip, ownWindows);
 
         if (p.occludedByFullscreen) {
             // Keep an already-visible WS_CHILD widget attached and visible under
@@ -280,8 +279,8 @@ LRESULT CALLBACK WidgetWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
                 int desiredOffset = w->dragStartOffsetDip + deltaDip;
 
                 TaskbarPlacement p = app->host.ComputePlacementForTaskbar(
-                    w->dragTaskbar, w->dragDim.widthDip, w->dragDim.heightDip, desiredOffset, w->dragOwnWindows);
-                if (p.valid && p.shouldShow) {
+                    w->dragTaskbar, app->cfg, desiredOffset, w->dragOwnWindows, &w->lastPlacement.layout);
+                if (p.shouldShow && p.dpi == w->lastPlacement.dpi && p.szWidget.cy == w->lastPlacement.szWidget.cy) {
                     if (p.ptWidgetClient.x != w->lastPlacement.ptWidgetClient.x ||
                         p.ptWidgetClient.y != w->lastPlacement.ptWidgetClient.y) {
                         if (!SetWindowPos(w->hwnd, nullptr, p.ptWidgetClient.x, p.ptWidgetClient.y, 0, 0,
@@ -326,7 +325,6 @@ LRESULT CALLBACK WidgetWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
                 if (!GetCursorPos(&w->dragStartScreen)) return 0;
                 w->draggingOffset = true;
                 w->dragStartOffsetDip = w->lastPlacement.appliedOffsetXDip;
-                w->dragDim = app->renderer.MeasureWidget(app->cfg);
                 w->dragOwnWindows = CollectOwnWindows(app);
                 w->dragTaskbar = {};
                 for (const auto& tb : app->host.Taskbars()) {
